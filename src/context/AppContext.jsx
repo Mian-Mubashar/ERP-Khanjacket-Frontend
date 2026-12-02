@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, getAuthToken, setAuthToken } from '../services/api';
+import { computeCustomerKhataSummary } from '../utils/customerLedger';
 
 const AppContext = createContext();
 
@@ -157,7 +158,9 @@ export const AppProvider = ({ children }) => {
   const [stuffs, setStuffs] = useState([]);
   const [cities, setCities] = useState([]);
   const [areas, setAreas] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  const [rawCustomers, setRawCustomers] = useState([]);
+  const setCustomers = setRawCustomers;
+  const [ledgerDataReady, setLedgerDataReady] = useState(false);
   const [customerPayments, setCustomerPayments] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -324,6 +327,13 @@ export const AppProvider = ({ children }) => {
       }
       if (customerReturnsRes.status === 'fulfilled' && customerReturnsRes.value?.data) {
         setCustomerReturns(customerReturnsRes.value.data);
+      }
+      if (
+        outwardRes.status === 'fulfilled' &&
+        customerPaymentsRes.status === 'fulfilled' &&
+        customerReturnsRes.status === 'fulfilled'
+      ) {
+        setLedgerDataReady(true);
       }
     } catch (err) {
       console.warn('[AppContext] Backend offline or unreachable:', err.message);
@@ -690,10 +700,12 @@ export const AppProvider = ({ children }) => {
         Promise.allSettled([
           api.outward.list(),
           api.articles.list(),
-          api.customers.list()
-        ]).then(([oRes, aRes, cRes]) => {
+          api.customers.list(),
+          api.customers.listPayments()
+        ]).then(([oRes, aRes, cRes, payRes]) => {
           if (oRes.status === 'fulfilled' && oRes.value?.data) setOutward(oRes.value.data);
           if (aRes.status === 'fulfilled' && aRes.value?.data) setArticles(aRes.value.data);
+          if (payRes.status === 'fulfilled' && payRes.value?.data) setCustomerPayments(payRes.value.data);
           if (cRes.status === 'fulfilled' && cRes.value?.data) {
             const sorted = [...cRes.value.data].sort((a, b) => 
               (a.shopName || '').localeCompare(b.shopName || '', undefined, { sensitivity: 'base' })
@@ -1444,6 +1456,30 @@ export const AppProvider = ({ children }) => {
   const isViewer = userRole === 'viewer';
   const canEdit = !isViewer;
   const canDelete = isAdmin;
+
+  // Single Source of Truth: always derive reconciled customer khata totals from live ledger
+  const customers = useMemo(() => {
+    if (!ledgerDataReady) return rawCustomers;
+    const validCustomerIds = new Set((rawCustomers || []).map(c => c.id).filter(Boolean));
+    return (rawCustomers || []).map(cust => {
+      const summary = computeCustomerKhataSummary(
+        cust,
+        outward,
+        customerPayments,
+        customerReturns,
+        validCustomerIds
+      );
+      return {
+        ...cust,
+        openingBalance: summary.openingBalance,
+        totalBill: summary.totalBill,
+        totalPaid: summary.totalPaid,
+        totalReturned: summary.totalReturned,
+        remainingBalance: summary.remainingBalance,
+        totalPiecesReceived: summary.totalPiecesReceived
+      };
+    });
+  }, [rawCustomers, outward, customerPayments, customerReturns, ledgerDataReady]);
 
   return (
     <AppContext.Provider

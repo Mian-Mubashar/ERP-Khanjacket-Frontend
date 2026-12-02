@@ -566,7 +566,9 @@ export const CustomersView = () => {
                 </tr>
               ) : (
                 filteredCustomers.slice((page - 1) * pageSize, page * pageSize).map(cust => {
-                  const isPending = (cust.remainingBalance || 0) > 0;
+                  const bal = Number(cust.remainingBalance) || 0;
+                  const isPending = bal > 0;
+                  const isAdvance = bal < 0;
                   return (
                     <tr key={cust.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
                       
@@ -653,6 +655,10 @@ export const CustomersView = () => {
                               );
                             })()}
                           </div>
+                        ) : isAdvance ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap">
+                            Jama: Rs. {Math.round(Math.abs(bal)).toLocaleString()}
+                          </span>
                         ) : (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                             Settled (Rs. 0)

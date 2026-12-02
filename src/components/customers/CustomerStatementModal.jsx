@@ -15,6 +15,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { downloadCustomerKhataPDF, formatCleanBillNo } from '../../utils/pdfGenerator';
+import { computeCustomerKhataSummary } from '../../utils/customerLedger';
 import { Pagination } from '../common/Pagination';
 
 export const CustomerStatementModal = () => {
@@ -92,40 +93,24 @@ export const CustomerStatementModal = () => {
 
   // Live reactive customer record so that new bills, dispatches, payments, or edits reflect in real-time
   const activeCustomer = (customers || []).find(c => c.id === selectedCustomerKhata.id) || selectedCustomerKhata;
+  const validCustomerIds = new Set((customers || []).map(c => c.id).filter(Boolean));
 
-  const currentShopName = activeCustomer.shopName || '';
-  const currentShopLower = currentShopName.toLowerCase();
-
-  const customerDispatches = (outward || []).filter(o => 
-    (o.customerId && o.customerId === activeCustomer.id) ||
-    (o.customerName && currentShopLower && o.customerName.toLowerCase() === currentShopLower)
+  const {
+    dispatches: customerDispatches,
+    payments: customerPayHistory,
+    returns: customerReturnHistory,
+    openingBalance,
+    dispatchesBilled: totalBilled,
+    totalPaid,
+    totalReturned,
+    remainingBalance: currentNetBalance
+  } = computeCustomerKhataSummary(
+    activeCustomer,
+    outward,
+    customerPayments,
+    customerReturns,
+    validCustomerIds
   );
-
-  const customerPayHistory = (customerPayments || []).filter(p => 
-    p.customerId === activeCustomer.id ||
-    (p.customerName && currentShopLower && p.customerName.toLowerCase().includes(currentShopLower))
-  );
-
-  const customerReturnHistory = (customerReturns || []).filter(r => 
-    (r.customerId && r.customerId === activeCustomer.id) ||
-    (r.customerName && currentShopLower && r.customerName.toLowerCase().includes(currentShopLower))
-  );
-
-  const totalBilled = customerDispatches.reduce((s, d) => s + (Number(d.totalSaleAmount) || 0), 0);
-  const totalPaid = customerPayHistory.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const totalReturned = customerReturnHistory.reduce((s, r) => s + (Number(r.totalAmount) || 0), 0);
-  const recordedTotalBill = Number(activeCustomer.totalBill) || 0;
-  
-  // Real Opening Balance:
-  // If explicitly registered openingBalance > 0, use it.
-  // Otherwise, calculate opening balance from (recordedTotalBill - totalBilled) so legacy/existing customers
-  // (whose openingBalance column was initialized to 0 in MySQL) correctly retain their registered opening balance!
-  const explicitOpening = Number(activeCustomer.openingBalance) || 0;
-  const calculatedOpening = Math.max(0, recordedTotalBill - totalBilled);
-  const openingBalance = explicitOpening > 0 ? explicitOpening : calculatedOpening;
-  
-  // Real Net Balance (supports Baqaya Due if > 0, Advance / Jama if < 0, Settled if === 0)
-  const currentNetBalance = (openingBalance + totalBilled) - (totalPaid + totalReturned);
 
   // Build unified running ledger matching traditional physical Khata
   const events = [];

@@ -387,7 +387,11 @@ export const Navbar = () => {
             title: cust.shopName,
             subtitle: `Dukaandaar: ${cust.shopkeeperName || '—'} (${cust.city})`,
             extra: `Phone: ${cust.phone || '—'} • ${cust.id}`,
-            badge: `Baqaya: Rs. ${Math.round(bal).toLocaleString()}`,
+            badge: bal > 0
+              ? `Baqaya: Rs. ${Math.round(bal).toLocaleString()}`
+              : bal < 0
+              ? `Jama: Rs. ${Math.round(Math.abs(bal)).toLocaleString()}`
+              : 'Clear (Rs. 0)',
             badgeColor: bal > 0 ? 'rose' : 'emerald',
             data: cust
           });
@@ -404,14 +408,14 @@ export const Navbar = () => {
           supp.id?.toLowerCase().includes(q) ||
           supp.country?.toLowerCase().includes(q)
         ) {
-          const bal = Number(supp.balance) || 0;
+          const bal = Number(supp.remainingBalance ?? supp.balance) || 0;
           results.push({
             type: 'SUPPLIER',
             id: `supp-${supp.id}`,
             title: supp.company,
             subtitle: `Contact: ${supp.contactPerson || '—'} (${supp.country || 'China'})`,
             extra: `Total Purchased: ${supp.totalPiecesSupplied || 0} pcs`,
-            badge: bal > 0 ? `Baqaya: ¥${bal.toLocaleString()}` : 'Clear',
+            badge: bal > 0 ? `Baqaya: Rs. ${Math.round(bal).toLocaleString()}` : 'Clear',
             badgeColor: bal > 0 ? 'amber' : 'emerald',
             data: supp
           });
