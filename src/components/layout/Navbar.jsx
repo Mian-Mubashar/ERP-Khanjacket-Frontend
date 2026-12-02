@@ -230,8 +230,12 @@ export const Navbar = () => {
       }
     });
 
-    // 3. Recent Wasooli (Payments received)
-    (customerPayments || []).slice(0, 10).forEach(p => {
+    // 3. Recent Wasooli (Payments received within last 10 days)
+    const cutoff10Days = Date.now() - (10 * 24 * 60 * 60 * 1000);
+    (customerPayments || [])
+      .filter(p => new Date(p.date || p.createdAt || 0).getTime() >= cutoff10Days)
+      .slice(0, 15)
+      .forEach(p => {
       const amt = Number(p.amount) || 0;
       list.push({
         id: `wasooli-${p.id}`,
@@ -256,8 +260,11 @@ export const Navbar = () => {
       });
     });
 
-    // 4. Recent Bills (Dispatches)
-    (outward || []).slice(0, 10).forEach(o => {
+    // 4. Recent Bills (Dispatches within last 10 days)
+    (outward || [])
+      .filter(o => new Date(o.date || o.createdAt || 0).getTime() >= cutoff10Days)
+      .slice(0, 15)
+      .forEach(o => {
       const amt = Number(o.totalSaleAmount) || ((Number(o.quantity) || 0) * (Number(o.unitSalePrice) || 0));
       list.push({
         id: `bill-${o.id}`,

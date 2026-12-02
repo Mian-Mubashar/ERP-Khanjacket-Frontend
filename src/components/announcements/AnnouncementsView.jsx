@@ -47,7 +47,7 @@ export const AnnouncementsView = () => {
     customerPayments,
     outward,
     cities,
-    fetchInitialData,
+    refreshData,
     setSelectedArticleDetail,
     setSelectedCustomerKhata,
     setSelectedCustomerForPayment,
@@ -465,7 +465,7 @@ export const AnnouncementsView = () => {
   const handleRefresh = async () => {
     try {
       setIsRefreshing(true);
-      if (fetchInitialData) await fetchInitialData();
+      if (refreshData) await refreshData();
       showToast('Data refreshed successfully!', 'success');
     } finally {
       setIsRefreshing(false);

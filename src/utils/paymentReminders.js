@@ -4,7 +4,7 @@
  * has not been received for 10 or more days.
  */
 
-import { matchesCustomerShopName } from './customerLedger';
+import { matchesCustomerShopName } from './customerLedger.js';
 
 /**
  * Calculates how many days have elapsed without payment for a customer with an active balance.
