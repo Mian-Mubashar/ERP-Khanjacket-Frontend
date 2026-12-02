@@ -4,6 +4,8 @@
  * has not been received for 10 or more days.
  */
 
+import { matchesCustomerShopName } from './customerLedger';
+
 /**
  * Calculates how many days have elapsed without payment for a customer with an active balance.
  * 
@@ -44,16 +46,14 @@ export const calculateCustomerPaymentPendingDays = (customer, customerPayments =
 
   // 1. All payments made by this customer
   const payments = (customerPayments || []).filter(p => {
-    if (p.customerId && String(p.customerId) === custIdStr) return true;
-    if (p.customerName && currentShopName && p.customerName.toLowerCase().includes(currentShopName)) return true;
-    return false;
+    if (p.customerId) return String(p.customerId) === custIdStr;
+    return matchesCustomerShopName(p.customerName, currentShopName);
   });
 
   // 2. All bills (dispatches) for this customer
   const dispatches = (outward || []).filter(o => {
-    if (o.customerId && String(o.customerId) === custIdStr) return true;
-    if (o.customerName && currentShopName && o.customerName.toLowerCase().includes(currentShopName)) return true;
-    return false;
+    if (o.customerId) return String(o.customerId) === custIdStr;
+    return matchesCustomerShopName(o.customerName, currentShopName);
   });
 
   // Determine latest payment date

@@ -730,6 +730,9 @@ export const AppProvider = ({ children }) => {
     try {
       const res = await api.outward.update(id, data);
       if (res?.success) {
+        if (res.data) {
+          setOutward(prev => (prev || []).map(o => o.id === id ? { ...o, ...res.data } : o));
+        }
         Promise.allSettled([
           api.outward.list(),
           api.articles.list(),
@@ -1082,6 +1085,9 @@ export const AppProvider = ({ children }) => {
     try {
       const res = await api.customers.updatePayment(id, data);
       if (res?.success) {
+        if (res.data) {
+          setCustomerPayments(prev => (prev || []).map(p => p.id === id ? { ...p, ...res.data } : p));
+        }
         Promise.allSettled([
           api.customers.list(),
           api.customers.listPayments()
