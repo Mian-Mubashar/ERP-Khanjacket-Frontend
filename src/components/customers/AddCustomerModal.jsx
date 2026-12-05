@@ -329,7 +329,7 @@ export const AddCustomerModal = () => {
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span className="text-xs font-bold text-slate-900 dark:text-white">
-                    Pehla Bill / Maal Entry <span className="text-slate-400 font-normal">(Optional — Agar New Shopkeeper Ne Maal Liya Hai)</span>
+                    Initial Bill / Invoice
                   </span>
                 </div>
                 {(Number(openingBalance) > 0 || Number(initialBillAmount) > 0) && (
@@ -349,7 +349,7 @@ export const AddCustomerModal = () => {
                     type="text"
                     value={initialBillNo}
                     onChange={(e) => setInitialBillNo(e.target.value)}
-                    placeholder="e.g. 5318 (or blank)"
+                    placeholder="e.g. 5318"
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-hidden transition-all"
                   />
                 </div>
@@ -371,7 +371,7 @@ export const AddCustomerModal = () => {
                     min="0"
                     value={initialBillAmount}
                     onChange={(e) => setInitialBillAmount(e.target.value)}
-                    placeholder="0 (Optional)"
+                    placeholder="0"
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-hidden transition-all"
                   />
                 </div>
