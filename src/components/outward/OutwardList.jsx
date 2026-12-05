@@ -20,6 +20,7 @@ import { downloadOutwardLogPDF, formatCleanBillNo } from '../../utils/pdfGenerat
 import { Pagination } from '../common/Pagination';
 import { formatLakhCrore } from '../../utils/formatters';
 import { confirmDelete, showToast, showError } from '../../utils/sweetalert';
+import { findDuplicateBill } from '../../utils/billValidation';
 
 export const OutwardList = () => {
   const { 
@@ -125,6 +126,22 @@ export const OutwardList = () => {
       return;
     }
 
+    const cleanChallan = String(editForm.challanNo || '').trim();
+    if (cleanChallan) {
+      const dupCheck = findDuplicateBill(outward, {
+        challanNo: cleanChallan,
+        isWithoutStock: editingItem.isWithoutStock,
+        articleNo: editingItem.articleNo,
+        articleName: editingItem.articleName,
+        notes: editForm.notes
+      }, editingItem.id);
+      if (dupCheck) {
+        showError('Duplicate Bill Number', dupCheck.message);
+        setEditError(dupCheck.message);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setEditError('');
     try {
@@ -142,7 +159,11 @@ export const OutwardList = () => {
         showToast(`Challan #${editForm.challanNo} updated successfully!`, 'success');
         setEditingItem(null);
       } else {
-        setEditError(res?.message || 'Failed to update dispatch record');
+        const msg = res?.message || 'Failed to update dispatch record';
+        if (msg.toLowerCase().includes('duplicate bill')) {
+          showError('Duplicate Bill Number', msg);
+        }
+        setEditError(msg);
       }
     } catch (err) {
       setEditError(err.message || 'Error updating dispatch');

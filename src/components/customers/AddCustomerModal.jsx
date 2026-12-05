@@ -1,12 +1,14 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { X, CheckCircle2, AlertCircle, ReceiptText, MapPin, Loader2 } from 'lucide-react';
+import { X, CheckCircle2, AlertCircle, ReceiptText, MapPin, Loader2, FileText } from 'lucide-react';
 import { showToast, showError } from '../../utils/sweetalert';
 import { formatLakhCrore } from '../../utils/formatters';
+import { findDuplicateBill } from '../../utils/billValidation';
 
+const getTodayDate = () => new Date().toISOString().split('T')[0];
 
 export const AddCustomerModal = () => {
-  const { isAddCustomerOpen, setIsAddCustomerOpen, cities, areas = [], addCustomer } = useApp();
+  const { isAddCustomerOpen, setIsAddCustomerOpen, cities, areas = [], outward = [], addCustomer } = useApp();
 
   const [shopName, setShopName] = useState('');
   const [shopkeeperName, setShopkeeperName] = useState('');
@@ -16,6 +18,10 @@ export const AddCustomerModal = () => {
   const [phone2, setPhone2] = useState('');
   const [marketAddress, setMarketAddress] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
+  const [initialBillNo, setInitialBillNo] = useState('');
+  const [initialBillAmount, setInitialBillAmount] = useState('');
+  const [initialBillDate, setInitialBillDate] = useState(getTodayDate);
+  const [initialMaalSource, setInitialMaalSource] = useState('MK Collection');
   const [notes, setNotes] = useState('');
   const [inUgrahi, setInUgrahi] = useState(false);
   const [ugrahiRoute, setUgrahiRoute] = useState(cities[0]?.name || 'Lahore');
@@ -52,6 +58,28 @@ export const AddCustomerModal = () => {
       return;
     }
 
+    const parsedBillAmt = Number(initialBillAmount) || 0;
+    if (initialBillNo.trim() && parsedBillAmt <= 0) {
+      showError('Bill Amount Required', 'Aapne Bill # likha hai, barah-e-karam Bill Amount (PKR) bhi darj karein.');
+      setError('Aapne Bill # likha hai, barah-e-karam Bill Amount (PKR) bhi darj karein.');
+      return;
+    }
+
+    if (initialBillNo.trim() && parsedBillAmt > 0) {
+      const dupCheck = findDuplicateBill(outward, {
+        challanNo: initialBillNo.trim(),
+        isWithoutStock: true,
+        articleNo: 'DIRECT-SALE',
+        articleName: initialMaalSource,
+        notes: `Maal Source: ${initialMaalSource}`
+      });
+      if (dupCheck) {
+        showError('Duplicate Bill Number', dupCheck.message);
+        setError(dupCheck.message);
+        return;
+      }
+    }
+
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
@@ -65,18 +93,27 @@ export const AddCustomerModal = () => {
         phone2: phone2.trim(),
         marketAddress: marketAddress.trim(),
         openingBalance: Number(openingBalance) || 0,
+        initialBillNo: initialBillNo.trim(),
+        initialBillAmount: parsedBillAmt,
+        initialBillDate: initialBillDate || getTodayDate(),
+        initialMaalSource,
         notes: notes.trim(),
         inUgrahi,
         ugrahiRoute: inUgrahi ? ugrahiRoute : null
       });
 
       if (!res || !res.success) {
-        showError('Cannot Add Customer', res?.message || 'Error registering customer in MySQL');
-        setError(res?.message || 'Error registering customer in MySQL');
+        const msg = res?.message || 'Error registering customer in MySQL';
+        const title = msg.toLowerCase().includes('duplicate bill') ? 'Duplicate Bill Number' : 'Cannot Add Customer';
+        showError(title, msg);
+        setError(msg);
         return;
       }
 
-      showToast(`Shopkeeper "${shopName}" registered successfully!${inUgrahi ? ` Added to Payment Collection (${ugrahiRoute}).` : ''}`, 'success');
+      const billNote = parsedBillAmt > 0
+        ? ` Bill #${res.initialOutward?.challanNo || initialBillNo || 'Auto'} (${initialMaalSource}: Rs. ${parsedBillAmt.toLocaleString()}) added!`
+        : '';
+      showToast(`Shopkeeper "${shopName}" registered successfully!${billNote}${inUgrahi ? ` Added to Payment Collection (${ugrahiRoute}).` : ''}`, 'success');
       setIsAddCustomerOpen(false);
       setShopName('');
       setShopkeeperName('');
@@ -85,6 +122,10 @@ export const AddCustomerModal = () => {
       setPhone2('');
       setMarketAddress('');
       setOpeningBalance('');
+      setInitialBillNo('');
+      setInitialBillAmount('');
+      setInitialBillDate(getTodayDate());
+      setInitialMaalSource('MK Collection');
       setNotes('');
       setInUgrahi(false);
       setUgrahiRoute(cities[0]?.name || 'Lahore');
@@ -282,7 +323,91 @@ export const AddCustomerModal = () => {
               </div>
             </div>
 
-            {/* Row 4: Notes (Optional) */}
+            {/* Row 4: Pehla Bill / Maal Entry (Optional - Bill #, Amount, Date & Maal Source) */}
+            <div className="p-4 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Pehla Bill / Maal Entry <span className="text-slate-400 font-normal">(Optional — Agar New Shopkeeper Ne Maal Liya Hai)</span>
+                  </span>
+                </div>
+                {(Number(openingBalance) > 0 || Number(initialBillAmount) > 0) && (
+                  <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300">
+                    Total Initial Khata: Rs. {((Number(openingBalance) || 0) + (Number(initialBillAmount) || 0)).toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* 1. Bill # */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Bill # (Parcha / Invoice)
+                  </label>
+                  <input
+                    type="text"
+                    value={initialBillNo}
+                    onChange={(e) => setInitialBillNo(e.target.value)}
+                    placeholder="e.g. 5318 (or blank)"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-hidden transition-all"
+                  />
+                </div>
+
+                {/* 2. Bill Amount */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      Bill Amount (PKR)
+                    </label>
+                    {Number(initialBillAmount) > 0 && (
+                      <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 font-mono">
+                        {formatLakhCrore(initialBillAmount)}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    value={initialBillAmount}
+                    onChange={(e) => setInitialBillAmount(e.target.value)}
+                    placeholder="0 (Optional)"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-hidden transition-all"
+                  />
+                </div>
+
+                {/* 3. Bill Date */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Bill Date
+                  </label>
+                  <input
+                    type="date"
+                    value={initialBillDate}
+                    onChange={(e) => setInitialBillDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:border-amber-500 outline-hidden transition-all cursor-pointer"
+                  />
+                </div>
+
+                {/* 4. Bill Source */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Bill Source
+                  </label>
+                  <select
+                    value={initialMaalSource}
+                    onChange={(e) => setInitialMaalSource(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border-2 border-amber-400/70 dark:border-amber-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-hidden transition-all cursor-pointer"
+                  >
+                    <option value="MK Collection">MK Collection</option>
+                    <option value="Khan Jacket House">Khan Jacket House</option>
+                    <option value="Warehouse">Warehouse</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 5: Notes (Optional) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Notes / Transport (Optional)

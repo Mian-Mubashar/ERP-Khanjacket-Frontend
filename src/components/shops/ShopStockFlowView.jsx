@@ -25,6 +25,7 @@ import { formatCleanBillNo, downloadShopStockFlowPDF } from '../../utils/pdfGene
 import { Pagination } from '../common/Pagination';
 import { formatLakhCrore } from '../../utils/formatters';
 import { confirmDelete, showToast, showError } from '../../utils/sweetalert';
+import { findDuplicateBill } from '../../utils/billValidation';
 
 const SHOPS = [
   {
@@ -294,6 +295,22 @@ export const ShopStockFlowView = () => {
       return;
     }
 
+    const cleanChallan = String(editForm.challanNo || '').trim();
+    if (cleanChallan) {
+      const dupCheck = findDuplicateBill(outward, {
+        challanNo: cleanChallan,
+        isWithoutStock: editingItem.isWithoutStock,
+        articleNo: editingItem.articleNo,
+        articleName: editingItem.articleName,
+        notes: editForm.notes
+      }, editingItem.id);
+      if (dupCheck) {
+        showError('Duplicate Bill Number', dupCheck.message);
+        setEditError(dupCheck.message);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setEditError('');
     try {
@@ -311,7 +328,11 @@ export const ShopStockFlowView = () => {
         showToast(`Bill #${editForm.challanNo} updated successfully!`, 'success');
         setEditingItem(null);
       } else {
-        setEditError(res?.message || 'Failed to update record');
+        const msg = res?.message || 'Failed to update record';
+        if (msg.toLowerCase().includes('duplicate bill')) {
+          showError('Duplicate Bill Number', msg);
+        }
+        setEditError(msg);
       }
     } catch (err) {
       setEditError(err.message || 'Error updating record');

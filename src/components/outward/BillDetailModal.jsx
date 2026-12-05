@@ -74,15 +74,40 @@ const BillDetailModalContent = () => {
     : '';
   const cleanBillNo = formatCleanBillNo(currentChallan) || 'BILL';
 
-  // Group all outward records belonging to this same bill
+  // Group outward records belonging to this exact bill (matching challanNo + customer + date + direct maal source)
   const billItems = useMemo(() => {
     if (!selectedDispatchForBill) return [];
     if (!currentChallan) return [selectedDispatchForBill];
     const target = currentChallan.trim().toLowerCase();
+    const selCustId = selectedDispatchForBill.customerId ? String(selectedDispatchForBill.customerId) : '';
+    const selCustName = String(selectedDispatchForBill.customerName || '').trim().toLowerCase();
+    const selDate = String(selectedDispatchForBill.date || '').trim();
+    const selIsDirect = Boolean(selectedDispatchForBill.isWithoutStock || selectedDispatchForBill.articleNo === 'DIRECT-SALE');
+    const selArticleName = String(selectedDispatchForBill.articleName || '').trim().toLowerCase();
+
     try {
       const matches = (outward || []).filter(o => {
         if (!o || o.challanNo == null) return false;
-        return String(o.challanNo).trim().toLowerCase() === target;
+        if (String(o.challanNo).trim().toLowerCase() !== target) return false;
+
+        // Keep different customers' bills separate even if they share the same Bill #
+        if (selCustId && o.customerId) {
+          if (String(o.customerId) !== selCustId) return false;
+        } else if (selCustName) {
+          if (String(o.customerName || '').trim().toLowerCase() !== selCustName) return false;
+        }
+
+        // Keep bills from different dates separate
+        if (selDate && o.date && String(o.date).trim() !== selDate) return false;
+
+        // Keep MK Collection / Khan Jacket House / Warehouse direct bills separate even with the same Bill #
+        const oIsDirect = Boolean(o.isWithoutStock || o.articleNo === 'DIRECT-SALE');
+        if (oIsDirect !== selIsDirect) return false;
+        if (selIsDirect && selArticleName && String(o.articleName || '').trim().toLowerCase() !== selArticleName) {
+          return false;
+        }
+
+        return true;
       });
       return matches.length > 0 ? matches : [selectedDispatchForBill];
     } catch (e) {

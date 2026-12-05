@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { X, Truck, AlertCircle, CheckCircle2, Search, User, Package, CreditCard, FileText, Loader2, Store, Building2 } from 'lucide-react';
 import { showToast, showError, showWarning } from '../../utils/sweetalert';
 import { formatLakhCrore, formatCustomerDisplayName } from '../../utils/formatters';
+import { findDuplicateBill } from '../../utils/billValidation';
 
 const getTodayDate = () => new Date().toISOString().split('T')[0];
 const generateBillNo = () => `${Date.now().toString().slice(-5)}${Math.floor(10 + Math.random() * 90)}`;
@@ -15,6 +16,7 @@ export const NewOutwardModal = () => {
     articles, 
     cities, 
     customers, 
+    outward = [],
     addOutward,
     selectedCustomerForBill,
     setSelectedCustomerForBill,
@@ -23,7 +25,7 @@ export const NewOutwardModal = () => {
   } = useApp();
 
   const [selectedArticleNo, setSelectedArticleNo] = useState('');
-  const [quantity, setQuantity] = useState(100);
+  const [quantity, setQuantity] = useState('');
   const [challanNo, setChallanNo] = useState('');
   const [date, setDate] = useState(getTodayDate);
   const [selectedCity, setSelectedCity] = useState('');
@@ -32,7 +34,7 @@ export const NewOutwardModal = () => {
   const [customerPhone, setCustomerPhone] = useState('');
   const [destination, setDestination] = useState('');
   const [unitSalePrice, setUnitSalePrice] = useState('');
-  const [gatePassNo, setGatePassNo] = useState(generateGatePass);
+  const [gatePassNo, setGatePassNo] = useState('');
   const [notes, setNotes] = useState('');
 
   const [paidAmount, setPaidAmount] = useState('');
@@ -58,11 +60,27 @@ export const NewOutwardModal = () => {
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
   const searchDropdownRef = useRef(null);
 
+  const wasOpenRef = useRef(false);
+
   // Initialize or reset defaults when modal opens
   useEffect(() => {
-    if (isNewOutwardOpen) {
+    if (!isNewOutwardOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+
+    if (justOpened) {
       setChallanNo('');
-      setGatePassNo(generateGatePass());
+      setGatePassNo('');
+      setQuantity('');
+      setUnitSalePrice('');
+      setPaidAmount('');
+      setNotes('');
+      setCustomArticleNo('');
+      setCustomerSearchQuery('');
       setDate(getTodayDate());
       setIsWithoutStock(false);
       setDirectBillAmount('');
@@ -81,8 +99,14 @@ export const NewOutwardModal = () => {
         setCustomerName(formatCustomerDisplayName(selectedCustomerForBill.shopName, selectedCustomerForBill.shopkeeperName));
         setCustomerPhone(selectedCustomerForBill.phone || '');
         setDestination(selectedCustomerForBill.marketAddress || selectedCustomerForBill.city || '');
-      } else if (cities.length > 0) {
-        setSelectedCity(prev => prev || cities[0].name);
+      } else {
+        setSelectedCustomerId('');
+        setCustomerName('');
+        setCustomerPhone('');
+        setDestination('');
+        if (cities.length > 0) {
+          setSelectedCity(prev => prev || cities[0].name);
+        }
       }
 
       if (selectedArticleForOutward) {
@@ -91,14 +115,15 @@ export const NewOutwardModal = () => {
         if (selectedArticleForOutward.unitCost) {
           setUnitSalePrice(Math.round(selectedArticleForOutward.unitCost * 1.3));
         }
-      } else if (articles.length > 0) {
-        setSelectedArticleNo(prev => prev || articles[0].articleNo);
-        if (articles[0].unitCost) {
-          setUnitSalePrice(prev => prev || Math.round(articles[0].unitCost * 1.3));
-        }
+      } else {
+        setIsCustomArticle(false);
+        setSelectedArticleNo('');
+        setUnitSalePrice('');
       }
+    } else if (!selectedCity && cities.length > 0) {
+      setSelectedCity(cities[0].name);
     }
-  }, [isNewOutwardOpen, selectedCustomerForBill, selectedArticleForOutward, cities, articles]);
+  }, [isNewOutwardOpen, selectedCustomerForBill, selectedArticleForOutward, cities, selectedCity]);
 
   // Outside click listener for top customer search dropdown
   useEffect(() => {
@@ -185,6 +210,12 @@ export const NewOutwardModal = () => {
   };
 
   const handleArticleSelect = (code) => {
+    if (!code) {
+      setIsCustomArticle(false);
+      setSelectedArticleNo('');
+      setUnitSalePrice('');
+      return;
+    }
     if (code === '__NEW__') {
       setIsCustomArticle(true);
       return;
@@ -244,6 +275,18 @@ export const NewOutwardModal = () => {
           return;
         }
         const finalChallanNo = challanNo.trim() || generateBillNo();
+        const dupCheck = findDuplicateBill(outward, {
+          challanNo: finalChallanNo,
+          isWithoutStock: true,
+          articleNo: 'DIRECT-SALE',
+          articleName: maalSource,
+          notes: `Maal Source: ${maalSource}`
+        });
+        if (dupCheck) {
+          showError('Duplicate Bill Number', dupCheck.message);
+          setError(dupCheck.message);
+          return;
+        }
 
         const res = await addOutward({
           articleNo: 'DIRECT-SALE',
@@ -265,8 +308,10 @@ export const NewOutwardModal = () => {
         });
 
         if (!res || !res.success) {
-          showError('Dispatch Failed', res?.message || 'Error recording outward dispatch');
-          setError(res?.message || 'Error recording outward dispatch');
+          const msg = res?.message || 'Error recording outward dispatch';
+          const title = msg.toLowerCase().includes('duplicate bill') ? 'Duplicate Bill Number' : 'Dispatch Failed';
+          showError(title, msg);
+          setError(msg);
           return;
         }
 
@@ -302,6 +347,17 @@ export const NewOutwardModal = () => {
         : notes.trim();
 
       const finalChallanNo = challanNo.trim() || generateBillNo();
+      const dupCheck = findDuplicateBill(outward, {
+        challanNo: finalChallanNo,
+        isWithoutStock: false,
+        articleNo: activeArticleCode,
+        notes: finalNotes
+      });
+      if (dupCheck) {
+        showError('Duplicate Bill Number', dupCheck.message);
+        setError(dupCheck.message);
+        return;
+      }
 
       const res = await addOutward({
         articleNo: activeArticleCode,
@@ -323,8 +379,10 @@ export const NewOutwardModal = () => {
       });
 
       if (!res || !res.success) {
-        showError('Dispatch Failed', res?.message || 'Error recording outward dispatch');
-        setError(res?.message || 'Error recording outward dispatch');
+        const msg = res?.message || 'Error recording outward dispatch';
+        const title = msg.toLowerCase().includes('duplicate bill') ? 'Duplicate Bill Number' : 'Dispatch Failed';
+        showError(title, msg);
+        setError(msg);
         return;
       }
 
@@ -855,6 +913,7 @@ export const NewOutwardModal = () => {
                           onChange={e => handleArticleSelect(e.target.value)}
                           className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:border-blue-500 outline-hidden transition-all cursor-pointer"
                         >
+                          <option value="">-- Select Article --</option>
                           {articles.filter(a => a.articleNo !== 'DIRECT-SALE').map(a => (
                             <option key={a.articleNo} value={a.articleNo}>
                               {a.articleNo} — {a.name} ({a.currentStock} pcs stock)
@@ -892,6 +951,7 @@ export const NewOutwardModal = () => {
                         type="number"
                         required
                         min="1"
+                        placeholder="e.g. 100"
                         value={quantity}
                         onChange={e => setQuantity(e.target.value)}
                         className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-base font-mono font-bold text-slate-900 dark:text-white focus:border-blue-500 outline-hidden transition-all"
@@ -1073,6 +1133,7 @@ export const NewOutwardModal = () => {
                     </label>
                     <input
                       type="text"
+                      placeholder="e.g. GP-101"
                       value={gatePassNo}
                       onChange={e => setGatePassNo(e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono font-medium text-slate-800 dark:text-slate-200 outline-hidden transition-all"

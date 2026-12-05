@@ -950,7 +950,11 @@ export const AppProvider = ({ children }) => {
     try {
       const res = await api.customers.create(custData);
       if (res?.success && res?.data) {
-        const newCust = res.data;
+        const { initialOutward, ...newCust } = res.data;
+        if (initialOutward) {
+          setOutward(prev => [initialOutward, ...(prev || [])]);
+          api.outward.list().then(r => r?.data && setOutward(r.data)).catch(() => {});
+        }
         setCustomers(prev => [...(prev || []).filter(c => c.id !== newCust.id), newCust].sort((a, b) => 
           (a.shopName || '').localeCompare(b.shopName || '', undefined, { sensitivity: 'base' })
         ));
@@ -959,10 +963,10 @@ export const AppProvider = ({ children }) => {
         addAuditLog(
           'Shopkeeper Registered', 
           'Wholesale Customers', 
-          `Added shop ${newCust.shopName} in ${newCust.city}`, 
+          `Added shop ${newCust.shopName} in ${newCust.city}${initialOutward ? ` with Bill #${initialOutward.challanNo} (${initialOutward.articleName})` : ''}`, 
           `Saved to MySQL Khata`
         );
-        return { success: true, customer: newCust };
+        return { success: true, customer: newCust, initialOutward };
       }
       return { success: false, message: res?.message || 'Failed to register customer' };
     } catch (err) {
