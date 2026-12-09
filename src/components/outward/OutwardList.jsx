@@ -14,13 +14,14 @@ import {
   Loader2,
   Check,
   AlertCircle,
-  ReceiptText
+  ReceiptText,
+  Store
 } from 'lucide-react';
 import { downloadOutwardLogPDF, formatCleanBillNo } from '../../utils/pdfGenerator';
 import { Pagination } from '../common/Pagination';
 import { formatLakhCrore } from '../../utils/formatters';
 import { confirmDelete, showToast, showError } from '../../utils/sweetalert';
-import { findDuplicateBill } from '../../utils/billValidation';
+import { findDuplicateBill, resolveBillSource, getBillSourceBadgeClass } from '../../utils/billValidation';
 
 export const OutwardList = () => {
   const { 
@@ -38,6 +39,7 @@ export const OutwardList = () => {
 
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
@@ -193,16 +195,20 @@ export const OutwardList = () => {
   };
 
   const filteredOutward = outward.filter(item => {
+    const billSource = resolveBillSource(item);
+    const q = search.toLowerCase();
     const matchesSearch =
-      item.articleNo.toLowerCase().includes(search.toLowerCase()) ||
-      item.articleName.toLowerCase().includes(search.toLowerCase()) ||
-      item.customerName.toLowerCase().includes(search.toLowerCase()) ||
-      item.destination.toLowerCase().includes(search.toLowerCase()) ||
-      item.challanNo.toLowerCase().includes(search.toLowerCase());
+      (item.articleNo || '').toLowerCase().includes(q) ||
+      (item.articleName || '').toLowerCase().includes(q) ||
+      (item.customerName || '').toLowerCase().includes(q) ||
+      (item.destination || '').toLowerCase().includes(q) ||
+      (item.challanNo || '').toLowerCase().includes(q) ||
+      billSource.toLowerCase().includes(q);
 
     const matchesDate = !dateFilter || item.date === dateFilter;
+    const matchesSource = sourceFilter === 'ALL' || billSource.toLowerCase() === sourceFilter.toLowerCase();
 
-    return matchesSearch && matchesDate;
+    return matchesSearch && matchesDate && matchesSource;
   });
 
   const totalPiecesOut = filteredOutward
@@ -212,9 +218,9 @@ export const OutwardList = () => {
 
   // CSV Export
   const exportOutwardCSV = () => {
-    const headers = ['Date,Challan No,Article Code,Article Name,Quantity Out,Customer,Destination,Gate Pass,Recorded By\n'];
+    const headers = ['Date,Challan No,Bill Source,Article Code,Article Name,Quantity Out,Customer,Destination,Gate Pass,Recorded By\n'];
     const rows = filteredOutward.map(o => 
-      `"${o.date}","${o.challanNo}","${o.articleNo}","${o.articleName}",${o.isWithoutStock ? '"Stock Unchanged"' : o.quantity},"${o.customerName}","${o.destination}","${o.gatePassNo}","${o.recordedBy}"`
+      `"${o.date}","${o.challanNo}","${resolveBillSource(o)}","${o.articleNo}","${o.articleName}",${o.isWithoutStock ? '"Stock Unchanged"' : o.quantity},"${o.customerName}","${o.destination}","${o.gatePassNo}","${o.recordedBy}"`
     );
     const blob = new Blob([...headers, ...rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -334,7 +340,25 @@ export const OutwardList = () => {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <Store className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={sourceFilter}
+              onChange={e => {
+                setSourceFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by Bill Source"
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-200 outline-hidden focus:border-blue-600 cursor-pointer"
+            >
+              <option value="ALL">All Bill Sources</option>
+              <option value="MK Collection">MK Collection</option>
+              <option value="Khan Jacket House">Khan Jacket House</option>
+              <option value="Warehouse">Warehouse</option>
+            </select>
+          </div>
+
           <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
             <input
@@ -369,6 +393,7 @@ export const OutwardList = () => {
               <tr className="bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4 whitespace-nowrap min-w-[100px]">Date</th>
                 <th className="py-3 px-4 whitespace-nowrap min-w-[140px]">Bill # / Gate Pass</th>
+                <th className="py-3 px-4 whitespace-nowrap min-w-[140px]">Bill Source</th>
                 <th className="py-3 px-4 whitespace-nowrap min-w-[130px]">Article Code</th>
                 <th className="py-3 px-4 min-w-[180px]">Article Description</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap min-w-[130px]">Quantity Out</th>
@@ -381,12 +406,14 @@ export const OutwardList = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
               {filteredOutward.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="py-8 text-center text-slate-400 font-medium">
+                  <td colSpan="10" className="py-8 text-center text-slate-400 font-medium">
                     No outward dispatch entries found.
                   </td>
                 </tr>
               ) : (
-                filteredOutward.slice((page - 1) * pageSize, page * pageSize).map((item) => (
+                filteredOutward.slice((page - 1) * pageSize, page * pageSize).map((item) => {
+                  const billSource = resolveBillSource(item);
+                  return (
                   <tr
                     key={item.id}
                     className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
@@ -409,6 +436,13 @@ export const OutwardList = () => {
                         )}
                       </div>
                       <div className="text-[10px] text-slate-400 whitespace-nowrap">Gate Pass: {item.gatePassNo}</div>
+                    </td>
+
+                    {/* Bill Source (MK Collection / Khan Jacket House / Warehouse) */}
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap ${getBillSourceBadgeClass(billSource)}`}>
+                        {billSource}
+                      </span>
                     </td>
 
                     {/* Article Code */}
@@ -486,7 +520,8 @@ export const OutwardList = () => {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

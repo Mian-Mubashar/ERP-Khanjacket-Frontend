@@ -68,3 +68,17 @@ export function findDuplicateBill(outwardList = [], billData = {}, excludeId = n
     message: `Duplicate Bill Number: Bill #${displayNo} already exists in ${targetSource}${custInfo}. Each shop can only use a bill number once.`
   };
 }
+
+/**
+ * Tailwind badge classes for a Bill Source pill ('MK Collection' | 'Khan Jacket House' | 'Warehouse')
+ */
+export function getBillSourceBadgeClass(source) {
+  const normalized = normalizeSourceLabel(source);
+  if (normalized === 'MK Collection') {
+    return 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80';
+  }
+  if (normalized === 'Khan Jacket House') {
+    return 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/80';
+  }
+  return 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+}

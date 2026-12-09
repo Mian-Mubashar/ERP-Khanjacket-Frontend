@@ -12,10 +12,12 @@ import {
   Check,
   Loader2,
   ReceiptText,
-  RotateCcw
+  RotateCcw,
+  Store
 } from 'lucide-react';
 import { downloadCustomerKhataPDF, formatCleanBillNo } from '../../utils/pdfGenerator';
 import { computeCustomerKhataSummary } from '../../utils/customerLedger';
+import { resolveBillSource, getBillSourceBadgeClass } from '../../utils/billValidation';
 import { Pagination } from '../common/Pagination';
 
 export const CustomerStatementModal = () => {
@@ -48,10 +50,18 @@ export const CustomerStatementModal = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState('LEDGER'); // 'LEDGER' | 'DISPATCHES' | 'PAYMENTS'
+  const [sourceFilter, setSourceFilter] = useState('ALL');
   const [ledgerPage, setLedgerPage] = useState(1);
   const [dispPage, setDispPage] = useState(1);
   const [payPage, setPayPage] = useState(1);
   const pageSize = 12;
+
+  useEffect(() => {
+    setSourceFilter('ALL');
+    setLedgerPage(1);
+    setDispPage(1);
+    setPayPage(1);
+  }, [selectedCustomerKhata?.id]);
 
   // 3-Dots Action Dropdown state
   const [activeDropdown, setActiveDropdown] = useState(null); // { id, type, item, top, left }
@@ -150,18 +160,20 @@ export const CustomerStatementModal = () => {
   customerDispatches.forEach(d => {
     const cleanBillNo = formatCleanBillNo(d.challanNo);
     const isDirect = d.isWithoutStock || d.articleNo === 'DIRECT-SALE';
+    const billSource = resolveBillSource(d);
     const articleLabel = isDirect ? (d.articleName || 'Direct Sale (Bina Stock)') : d.articleNo;
 
     events.push({
       id: `disp-${d.id}`,
       originalItem: d,
+      billSource,
       date: d.date,
       rawDate: new Date(d.date || d.createdAt || 0).getTime(),
       type: 'DISPATCH',
       ref: cleanBillNo ? `BILL-${cleanBillNo}` : d.challanNo,
       desc: `Bill #${cleanBillNo} — ${articleLabel}`,
       subDesc: isDirect
-        ? `Maal Source: ${d.articleName || 'Direct Bill'} ${d.destination ? `| Muqam: ${d.destination}` : ''}`
+        ? `${d.destination ? `Muqam: ${d.destination}` : 'Direct Bill'}`
         : `${(d.quantity || 0).toLocaleString()} pcs @ Rs. ${(d.unitSalePrice || 0).toLocaleString()} ${d.destination ? `| Muqam: ${d.destination}` : ''}`,
       debit: Number(d.totalSaleAmount) || 0,
       credit: 0
@@ -213,6 +225,14 @@ export const CustomerStatementModal = () => {
       runningBalance: running
     };
   });
+
+  const filteredLedgerRows = sourceFilter === 'ALL'
+    ? ledgerRows
+    : ledgerRows.filter(r => r.type === 'DISPATCH' && r.billSource === sourceFilter);
+
+  const filteredCustomerDispatches = sourceFilter === 'ALL'
+    ? customerDispatches
+    : customerDispatches.filter(d => resolveBillSource(d) === sourceFilter);
 
   const handleOpenPayment = () => {
     setSelectedCustomerForPayment(activeCustomer);
@@ -583,33 +603,56 @@ export const CustomerStatementModal = () => {
             </div>
           </div>
 
-          {/* Simple Clean Tabs */}
-          <div className="flex items-center gap-1.5 border-b border-slate-200/80 dark:border-slate-800 pb-2">
-            {[
-              { id: 'LEDGER', label: 'All Transactions', count: ledgerRows.length },
-              { id: 'DISPATCHES', label: 'Bills Only', count: customerDispatches.length },
-              { id: 'PAYMENTS', label: 'Payments Only', count: customerPayHistory.length }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  activeTab === tab.id
-                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                  activeTab === tab.id
-                    ? 'bg-slate-700 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
-                    : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                }`}>
-                  {tab.count}
-                </span>
-              </button>
-            ))}
+          {/* Simple Clean Tabs + Bill Source Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 pb-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { id: 'LEDGER', label: 'All Transactions', count: filteredLedgerRows.length },
+                { id: 'DISPATCHES', label: 'Bills Only', count: filteredCustomerDispatches.length },
+                { id: 'PAYMENTS', label: 'Payments Only', count: customerPayHistory.length }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    activeTab === tab.id
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    activeTab === tab.id
+                      ? 'bg-slate-700 text-slate-200 dark:bg-slate-200 dark:text-slate-800'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}>
+                    {tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {(activeTab === 'LEDGER' || activeTab === 'DISPATCHES') && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <Store className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <select
+                  value={sourceFilter}
+                  onChange={e => {
+                    setSourceFilter(e.target.value);
+                    setLedgerPage(1);
+                    setDispPage(1);
+                  }}
+                  aria-label="Filter bills by Bill Source"
+                  className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-200 outline-hidden focus:border-blue-600 cursor-pointer"
+                >
+                  <option value="ALL">All Bill Sources</option>
+                  <option value="MK Collection">MK Collection</option>
+                  <option value="Khan Jacket House">Khan Jacket House</option>
+                  <option value="Warehouse">Warehouse</option>
+                </select>
+              </div>
+            )}
           </div>
 
           {/* TAB 1: RUNNING LEDGER TABLE */}
@@ -629,14 +672,16 @@ export const CustomerStatementModal = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-slate-700 dark:text-slate-300 font-mono">
-                    {ledgerRows.length === 0 ? (
+                    {filteredLedgerRows.length === 0 ? (
                       <tr>
                         <td colSpan="7" className="py-8 text-center text-slate-400 font-sans">
-                          No transactions recorded yet for this customer.
+                          {sourceFilter === 'ALL'
+                            ? 'No transactions recorded yet for this customer.'
+                            : `No bills found from ${sourceFilter} for this customer.`}
                         </td>
                       </tr>
                     ) : (
-                      ledgerRows.slice((ledgerPage - 1) * pageSize, ledgerPage * pageSize).map((row) => (
+                      filteredLedgerRows.slice((ledgerPage - 1) * pageSize, ledgerPage * pageSize).map((row) => (
                         <tr 
                           key={row.id} 
                           className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
@@ -649,6 +694,11 @@ export const CustomerStatementModal = () => {
                           </td>
                           <td className="py-2.5 px-4 font-sans">
                             <div className="flex items-center gap-1.5 flex-wrap">
+                              {row.type === 'DISPATCH' && row.billSource && (
+                                <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${getBillSourceBadgeClass(row.billSource)}`}>
+                                  {row.billSource}
+                                </span>
+                              )}
                               {row.type === 'RETURN' && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/60 dark:border-purple-800">
                                   <RotateCcw className="w-2.5 h-2.5" />
@@ -734,7 +784,7 @@ export const CustomerStatementModal = () => {
 
                 <Pagination
                   currentPage={ledgerPage}
-                  totalItems={ledgerRows.length}
+                  totalItems={filteredLedgerRows.length}
                   pageSize={pageSize}
                   onPageChange={setLedgerPage}
                   itemLabel="transactions"
@@ -752,6 +802,7 @@ export const CustomerStatementModal = () => {
                     <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
                       <th className="py-2.5 px-3">Date</th>
                       <th className="py-2.5 px-3">Bill #</th>
+                      <th className="py-2.5 px-3">Bill Source</th>
                       <th className="py-2.5 px-3">Article</th>
                       <th className="py-2.5 px-3 text-right">Quantity</th>
                       <th className="py-2.5 px-3 text-right">Rate</th>
@@ -760,18 +811,27 @@ export const CustomerStatementModal = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-slate-700 dark:text-slate-300">
-                    {customerDispatches.length === 0 ? (
+                    {filteredCustomerDispatches.length === 0 ? (
                       <tr>
-                        <td colSpan="7" className="py-6 text-center text-slate-400">
-                          No bills or dispatches recorded yet for this customer.
+                        <td colSpan="8" className="py-6 text-center text-slate-400">
+                          {sourceFilter === 'ALL'
+                            ? 'No bills or dispatches recorded yet for this customer.'
+                            : `No bills found from ${sourceFilter} for this customer.`}
                         </td>
                       </tr>
                     ) : (
-                      customerDispatches.slice((dispPage - 1) * pageSize, dispPage * pageSize).map(d => (
+                      filteredCustomerDispatches.slice((dispPage - 1) * pageSize, dispPage * pageSize).map(d => {
+                        const billSource = resolveBillSource(d);
+                        return (
                         <tr key={d.id} className="hover:bg-slate-50/50">
                           <td className="py-2.5 px-3 text-slate-500">{d.date}</td>
                           <td className="py-2.5 px-3 font-mono font-bold text-blue-600 dark:text-blue-400">
                             Bill #{formatCleanBillNo(d.challanNo)}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${getBillSourceBadgeClass(billSource)}`}>
+                              {billSource}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="font-medium text-slate-900 dark:text-white">{d.articleNo}</span>
@@ -804,14 +864,15 @@ export const CustomerStatementModal = () => {
                             )}
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
 
                 <Pagination
                   currentPage={dispPage}
-                  totalItems={customerDispatches.length}
+                  totalItems={filteredCustomerDispatches.length}
                   pageSize={pageSize}
                   onPageChange={setDispPage}
                   itemLabel="bills"
