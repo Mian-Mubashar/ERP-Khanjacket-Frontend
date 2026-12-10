@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { KHAN_ICON_BASE64 } from './pdfLogo';
 import { formatCustomerDisplayName } from './formatters';
+import { resolveBillSource } from './billValidation';
 
 // Helper for professional currency format
 const formatPKR = (num) => {
@@ -292,12 +293,15 @@ export const downloadInvoicePDF = (invoice) => {
 // -------------------------------------------------------------
 // 2. CUSTOMER KHATA STATEMENT / LEDGER PDF (Image 1 Authentic Khata)
 // -------------------------------------------------------------
-export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [], returns = []) => {
+export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [], returns = [], options = {}) => {
+  const sourceFilter = options?.sourceFilter || 'ALL';
   const doc = new jsPDF('p', 'mm', 'a4');
   let currentY = drawHeader(
     doc,
     'Khata Statement / Ledger',
-    `Wholesale Goods Outward & Receivable Ledger`,
+    sourceFilter !== 'ALL'
+      ? `Filtered Source: ${sourceFilter}`
+      : `Wholesale Goods Outward & Receivable Ledger`,
     `Shop: ${customer.shopName}`
   );
 
@@ -393,6 +397,33 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
 
   currentY += 18;
 
+  // Source-wise Bills Breakdown Strip (MK Collection / Khan Jacket House / Warehouse)
+  const sourceTotals = { 'MK Collection': 0, 'Khan Jacket House': 0, 'Warehouse': 0 };
+  dispatches.forEach(d => {
+    const src = resolveBillSource(d);
+    sourceTotals[src] = (sourceTotals[src] || 0) + (Number(d.totalSaleAmount) || 0);
+  });
+  const sourceSummaryParts = Object.entries(sourceTotals)
+    .filter(([, amt]) => amt > 0)
+    .map(([src, amt]) => `${src}: ${formatPKR(amt)}`);
+
+  if (sourceSummaryParts.length > 0) {
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(14, currentY, 182, 8.5, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(51, 65, 85);
+    doc.text('Bills by Source:', 17, currentY + 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(sourceSummaryParts.join('   |   '), 43, currentY + 5.5);
+    currentY += 12;
+  }
+
   // Build unified chronological running ledger events
   const events = [];
 
@@ -401,6 +432,8 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
     events.push({
       date: customer.createdAt ? customer.createdAt.split('T')[0] : 'Opening',
       rawDate: baseCreatedAt > 1000 ? baseCreatedAt - 1000 : 1,
+      type: 'OPENING',
+      source: 'Opening',
       desc: 'Sabqa Baqaya / Opening Balance',
       debit: openingBalance,
       credit: 0
@@ -408,10 +441,17 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
   }
 
   dispatches.forEach(d => {
+    const cleanBill = formatCleanBillNo(d.challanNo) || d.challanNo || '';
+    const billSource = resolveBillSource(d);
+    const isDirect = Boolean(d.isWithoutStock) || String(d.articleNo || '').toUpperCase() === 'DIRECT-SALE';
     events.push({
       date: d.date,
       rawDate: new Date(d.date || d.createdAt).getTime(),
-      desc: `Bill #${d.challanNo} - ${d.articleNo} (${(d.quantity || 0).toLocaleString()} pcs @ Rs. ${(d.unitSalePrice || 0).toLocaleString()})`,
+      type: 'DISPATCH',
+      source: billSource,
+      desc: isDirect
+        ? `Bill #${cleanBill} — Direct Bill (${billSource})${d.destination ? ` | ${d.destination}` : ''}`
+        : `Bill #${cleanBill} - ${d.articleNo} (${(d.quantity || 0).toLocaleString()} pcs @ Rs. ${(d.unitSalePrice || 0).toLocaleString()})`,
       debit: Number(d.totalSaleAmount) || 0,
       credit: 0
     });
@@ -421,7 +461,9 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
     events.push({
       date: p.date,
       rawDate: new Date(p.date || p.createdAt).getTime(),
-      desc: `Wasooli / Payment Received (MK / ${p.paymentMethod || 'Cash'})${p.notes ? ' - ' + p.notes : ''}`,
+      type: 'PAYMENT',
+      source: 'Wasooli',
+      desc: `Wasooli / Payment Received (${p.paymentMethod || 'Cash'})${p.notes ? ' - ' + p.notes : ''}`,
       debit: 0,
       credit: Number(p.amount) || 0
     });
@@ -431,6 +473,8 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
     events.push({
       date: r.date,
       rawDate: new Date(r.date || r.createdAt).getTime(),
+      type: 'RETURN',
+      source: 'Return',
       desc: `Maal Wapsi / Return - ${r.articleNo} (${(r.quantity || 0).toLocaleString()} pcs @ Rs. ${(r.unitPrice || 0).toLocaleString()})${r.reason ? ' - ' + r.reason : ''}`,
       debit: 0,
       credit: Number(r.totalAmount) || 0
@@ -440,29 +484,57 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
   events.sort((a, b) => a.rawDate - b.rawDate);
 
   let running = 0;
-  const ledgerRows = events.map((item, idx) => {
+  const allLedgerRows = events.map((item, idx) => {
     running = running + item.debit - item.credit;
-    return [
-      idx + 1,
-      item.date,
-      item.desc,
-      item.debit > 0 ? formatPKR(item.debit) : '—',
-      item.credit > 0 ? formatPKR(item.credit) : '—',
-      formatPKR(running)
-    ];
+    return {
+      ...item,
+      rowArray: [
+        idx + 1,
+        item.date,
+        item.source,
+        item.desc,
+        item.debit > 0 ? formatPKR(item.debit) : '—',
+        item.credit > 0 ? formatPKR(item.credit) : '—',
+        formatPKR(running)
+      ]
+    };
   });
+
+  const filteredEvents = sourceFilter === 'ALL'
+    ? allLedgerRows
+    : allLedgerRows.filter(item => item.type === 'DISPATCH' && item.source === sourceFilter);
+
+  const ledgerRows = filteredEvents.map((item, i) => (
+    sourceFilter === 'ALL'
+      ? item.rowArray
+      : [
+          i + 1,
+          item.date,
+          item.source,
+          item.desc,
+          item.debit > 0 ? formatPKR(item.debit) : '—',
+          '—',
+          formatPKR(item.debit)
+        ]
+  ));
 
   // Table Title
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(30, 41, 59);
-  doc.text('RUNNING KHATA LEDGER / STATEMENT', 14, currentY);
+  doc.text(
+    sourceFilter === 'ALL'
+      ? 'RUNNING KHATA LEDGER / STATEMENT'
+      : `BILLS LEDGER — ${sourceFilter.toUpperCase()}`,
+    14,
+    currentY
+  );
   currentY += 3;
 
   autoTable(doc, {
     startY: currentY,
-    head: [['#', 'Date', 'Description / Details', 'Debit / Billed (+)', 'Credit / Wasool (-)', 'Balance / Baqaya']],
-    body: ledgerRows.length ? ledgerRows : [['-', '-', 'No transactions logged yet', '—', '—', 'Rs. 0']],
+    head: [['#', 'Date', 'Bill Source', 'Description / Details', 'Debit (+)', 'Credit (-)', 'Balance']],
+    body: ledgerRows.length ? ledgerRows : [['-', '-', '-', 'No transactions logged yet', '—', '—', 'Rs. 0']],
     theme: 'grid',
     headStyles: {
       fillColor: [30, 41, 59], // dark navy slate
@@ -472,17 +544,18 @@ export const downloadCustomerKhataPDF = (customer, dispatches = [], payments = [
       halign: 'left'
     },
     styles: {
-      fontSize: 7.5,
+      fontSize: 7.2,
       cellPadding: 2,
       textColor: [51, 65, 85]
     },
     columnStyles: {
       0: { halign: 'center', cellWidth: 8 },
-      1: { cellWidth: 22 },
-      2: { cellWidth: 72 },
-      3: { halign: 'right', fontStyle: 'bold', textColor: [109, 40, 217], cellWidth: 26 }, // purple-700
-      4: { halign: 'right', fontStyle: 'bold', textColor: [16, 185, 129], cellWidth: 26 }, // emerald-600
-      5: { halign: 'right', font: 'courier', fontStyle: 'bold', textColor: [15, 23, 42], cellWidth: 28 }
+      1: { cellWidth: 20 },
+      2: { fontStyle: 'bold', textColor: [15, 23, 42], cellWidth: 27 },
+      3: { cellWidth: 55 },
+      4: { halign: 'right', fontStyle: 'bold', textColor: [109, 40, 217], cellWidth: 24 }, // purple-700
+      5: { halign: 'right', fontStyle: 'bold', textColor: [16, 185, 129], cellWidth: 24 }, // emerald-600
+      6: { halign: 'right', font: 'courier', fontStyle: 'bold', textColor: [15, 23, 42], cellWidth: 24 }
     }
   });
 
@@ -1240,7 +1313,8 @@ export const downloadOutwardLogPDF = (outwardList = []) => {
   const rows = outwardList.map((o, i) => [
     i + 1,
     o.date,
-    o.challanNo,
+    formatCleanBillNo(o.challanNo) || o.challanNo,
+    resolveBillSource(o),
     o.articleNo,
     o.articleName || 'Garment',
     o.isWithoutStock ? 'Stock Unchanged' : `-${(o.quantity || 0).toLocaleString()} pcs`,
@@ -1251,21 +1325,22 @@ export const downloadOutwardLogPDF = (outwardList = []) => {
 
   autoTable(doc, {
     startY: currentY,
-    head: [['#', 'Date', 'Challan', 'Article', 'Description', 'Qty Out', 'Customer / City', 'Unit Rate', 'Total Sale']],
-    body: rows.length ? rows : [['-', '-', '-', '-', 'No outward dispatches recorded', '-', '-', '-', '-']],
+    head: [['#', 'Date', 'Bill #', 'Bill Source', 'Article', 'Description', 'Qty Out', 'Customer / City', 'Unit Rate', 'Total Sale']],
+    body: rows.length ? rows : [['-', '-', '-', '-', '-', 'No outward dispatches recorded', '-', '-', '-', '-']],
     theme: 'grid',
     headStyles: { fillColor: [225, 29, 72], fontSize: 7, fontStyle: 'bold' },
-    styles: { fontSize: 7, cellPadding: 2 },
+    styles: { fontSize: 6.8, cellPadding: 1.8 },
     columnStyles: {
       0: { halign: 'center', cellWidth: 7 },
       1: { cellWidth: 16 },
-      2: { font: 'courier', fontStyle: 'bold', cellWidth: 18 },
-      3: { font: 'courier', fontStyle: 'bold', textColor: [37, 99, 235], cellWidth: 16 },
-      4: { cellWidth: 32 },
-      5: { halign: 'right', fontStyle: 'bold', textColor: [225, 29, 72], cellWidth: 18 },
-      6: { cellWidth: 35 },
-      7: { halign: 'right', cellWidth: 18 },
-      8: { halign: 'right', fontStyle: 'bold', cellWidth: 22 }
+      2: { font: 'courier', fontStyle: 'bold', cellWidth: 16 },
+      3: { fontStyle: 'bold', textColor: [15, 23, 42], cellWidth: 24 },
+      4: { font: 'courier', fontStyle: 'bold', textColor: [37, 99, 235], cellWidth: 15 },
+      5: { cellWidth: 24 },
+      6: { halign: 'right', fontStyle: 'bold', textColor: [225, 29, 72], cellWidth: 16 },
+      7: { cellWidth: 30 },
+      8: { halign: 'right', cellWidth: 16 },
+      9: { halign: 'right', fontStyle: 'bold', cellWidth: 18 }
     }
   });
 
