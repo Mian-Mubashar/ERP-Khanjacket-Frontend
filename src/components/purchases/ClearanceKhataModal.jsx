@@ -33,7 +33,7 @@ import { downloadClearancePDF, downloadClearanceKhataPDF } from '../../utils/pdf
 import logoImg from '../../images/khan jacket logo.png';
 
 export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
-  const { deleteClearancePayment, updateClearancePayment, deleteClearance, clearances = [], canEdit, canDelete, isViewer, isAdmin } = useApp();
+  const { deleteClearancePayment, updateClearancePayment, deleteClearance, clearances = [], clearingAgents = [], canEdit, canDelete, isViewer, isAdmin } = useApp();
 
   const [activeItem, setActiveItem] = useState(clearance);
   const [viewScope, setViewScope] = useState('ALL'); // 'ALL' (All Bills for Agent) | 'SINGLE' (Selected Bill)
@@ -66,11 +66,12 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
     };
   }, [activeRowDropdown]);
 
-  // Sync state whenever clearance or clearances change
+  // Sync state whenever clearance, clearances, or clearingAgents change
   useEffect(() => {
     if (clearance) {
       if (clearance.isAgentKhata) {
-        setActiveItem(clearance);
+        const freshAgent = clearingAgents.find(a => a.id === clearance.id || (a.agentName || a.name || '').toLowerCase() === (clearance.agentName || '').toLowerCase());
+        setActiveItem(freshAgent || clearance);
         setViewScope('ALL');
       } else {
         const fresh = clearances.find(c => c.id === clearance.id);
@@ -78,29 +79,57 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
         setViewScope('SINGLE');
       }
     }
-  }, [clearance, clearances]);
+  }, [clearance, clearances, clearingAgents]);
 
   if (!isOpen || !activeItem) return null;
 
   // Determine Agent Name & Party
   const agentName = (activeItem.agentName || activeItem.clearingAgent || 'BARCA TRADERS').trim();
-  const partyName = activeItem.party || 'TOOR HAJI';
-  const consigneeName = activeItem.consignee || '';
-  const agencyName = activeItem.agency || '';
-  const portName = activeItem.port || 'AKDP / DryPort';
+  const matchedAgent = clearingAgents.find(a =>
+    (activeItem.agentId && a.id === activeItem.agentId) ||
+    (activeItem.isAgentKhata && a.id === activeItem.id) ||
+    (a.agentName || a.name || '').trim().toLowerCase() === agentName.toLowerCase()
+  );
+
+  const partyName = matchedAgent?.party || activeItem.party || 'TOOR HAJI';
+  const consigneeName = matchedAgent?.consignee || activeItem.consignee || '';
+  const agencyName = matchedAgent?.agency || activeItem.agency || '';
+  const portName = matchedAgent?.port || activeItem.port || 'AKDP / DryPort';
 
   // Find all clearances for this agent
-  const agentBills = clearances.filter(c => 
+  const agentBills = clearances.filter(c =>
+    (matchedAgent?.id && c.agentId === matchedAgent.id) ||
     (c.clearingAgent || '').trim().toLowerCase() === agentName.toLowerCase()
   );
 
   // Target bills based on viewScope
+  const isFullAgentScope = viewScope === 'ALL' || Boolean(activeItem.isAgentKhata);
   const targetBills = viewScope === 'SINGLE' && !activeItem.isAgentKhata
     ? [activeItem]
-    : (agentBills.length > 0 ? agentBills : (activeItem.bills || [activeItem]));
+    : (agentBills.length > 0 ? agentBills : (Array.isArray(activeItem.bills) ? activeItem.bills : (activeItem.id && !activeItem.isAgentKhata ? [activeItem] : [])));
+
+  const openingBalance = isFullAgentScope ? (Number(matchedAgent?.openingBalance ?? activeItem.openingBalance) || 0) : 0;
 
   // Build unified chronological running ledger
   const transactions = [];
+
+  if (openingBalance > 0) {
+    const createdStr = matchedAgent?.createdAt ? String(matchedAgent.createdAt).split('T')[0] : 'Opening';
+    const rawOpeningTs = matchedAgent?.createdAt ? new Date(matchedAgent.createdAt).getTime() - 1000 : 1;
+    transactions.push({
+      id: `opening-${matchedAgent?.id || agentName}`,
+      type: 'OPENING',
+      date: createdStr,
+      rawDate: rawOpeningTs > 0 ? rawOpeningTs : 1,
+      ref: 'Opening',
+      container: '',
+      description: 'Sabqa Baqaya / Opening Balance (Previous Due)',
+      debit: openingBalance,
+      credit: 0
+    });
+  }
+
+  const seenPaymentIds = new Set();
 
   targetBills.forEach(b => {
     const bGrand = Number(b.grandTotal) || 0;
@@ -128,6 +157,7 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
     // 2. Associated Payment Credit Entries
     if (Array.isArray(b.payments)) {
       b.payments.forEach(p => {
+        seenPaymentIds.add(p.id);
         const pDate = p.date || (p.createdAt ? p.createdAt.split('T')[0] : bDate);
         const rawPDate = new Date(pDate || 0).getTime();
         transactions.push({
@@ -150,6 +180,31 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
     }
   });
 
+  // Include direct Khata payments (e.g. Opening Balance Adaigi where clearanceId is null)
+  if (isFullAgentScope && Array.isArray(matchedAgent?.allPayments || activeItem.allPayments)) {
+    const allAgentPays = matchedAgent?.allPayments || activeItem.allPayments || [];
+    allAgentPays.forEach(p => {
+      if (seenPaymentIds.has(p.id)) return;
+      seenPaymentIds.add(p.id);
+      const pDate = p.date || (p.createdAt ? String(p.createdAt).split('T')[0] : new Date().toISOString().split('T')[0]);
+      const rawPDate = new Date(pDate || 0).getTime();
+      transactions.push({
+        id: `payment-${p.id}`,
+        clearanceId: p.clearanceId || null,
+        type: 'PAYMENT',
+        date: pDate,
+        rawDate: rawPDate + 1,
+        ref: p.refNo || `REC-${p.id}`,
+        container: '',
+        description: p.notes || `Direct Khata Payment (${p.paymentMethod || 'Bank Transfer'})`,
+        paymentMethod: p.paymentMethod || 'Bank Transfer',
+        debit: 0,
+        credit: Number(p.amount) || 0,
+        originalPayment: p
+      });
+    });
+  }
+
   // Sort chronological: oldest first to calculate accurate running balance
   transactions.sort((a, b) => a.rawDate - b.rawDate);
 
@@ -165,9 +220,12 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
   });
 
   // Financial KPIs
-  const totalBilled = targetBills.reduce((s, b) => s + (Number(b.grandTotal) || 0), 0);
-  const totalPaid = targetBills.reduce((s, b) => s + (Number(b.paidAmount) || 0), 0);
-  const totalRemaining = Math.max(0, totalBilled - totalPaid);
+  const totalBillsCharge = targetBills.reduce((s, b) => s + (Number(b.grandTotal) || 0), 0);
+  const totalBilled = openingBalance + totalBillsCharge;
+  const totalPaid = transactions
+    .filter(t => t.type === 'PAYMENT')
+    .reduce((s, t) => s + (Number(t.credit) || 0), 0);
+  const totalRemaining = totalBilled - totalPaid;
 
   const isCleared = totalRemaining <= 0 && totalBilled > 0;
   const isPartial = totalPaid > 0 && totalRemaining > 0;
@@ -195,13 +253,22 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
   };
 
   const handleOpenPayment = () => {
-    // If viewing single bill, pick that bill. If agent khata, find the first unpaid bill or fallback to first
+    if (viewScope === 'SINGLE' && !activeItem.isAgentKhata && activeItem.id) {
+      setPaymentTargetClearance(activeItem);
+      setIsRecordPaymentOpen(true);
+      return;
+    }
+    if (matchedAgent) {
+      setPaymentTargetClearance(null);
+      setIsRecordPaymentOpen(true);
+      return;
+    }
     const target = targetBills.find(b => {
       const rem = Number(b.remainingAmount !== undefined ? b.remainingAmount : Math.max(0, Number(b.grandTotal || 0) - Number(b.paidAmount || 0)));
       return rem > 0;
     }) || targetBills[0];
 
-    setPaymentTargetClearance(target);
+    setPaymentTargetClearance(target || null);
     setIsRecordPaymentOpen(true);
   };
 
@@ -588,7 +655,11 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
 
                             {/* Type */}
                             <td className="py-2.5 px-3 text-center whitespace-nowrap print:py-1.5 print:px-1.5">
-                              {isBill ? (
+                              {row.type === 'OPENING' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-900/60 print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px]">
+                                  Opening
+                                </span>
+                              ) : isBill ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200/80 dark:border-blue-900/60 print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px]">
                                   <Receipt className="w-3 h-3 print:hidden" />
                                   Bill
@@ -644,7 +715,9 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
 
                             {/* Actions (3 Dots Dropdown Trigger) - Hidden in print */}
                             <td className="py-2.5 px-3 text-center whitespace-nowrap print:hidden" onClick={(e) => e.stopPropagation()}>
-                              {!canEdit && !canDelete && row.type !== 'BILL' ? (
+                              {row.type === 'OPENING' ? (
+                                <span className="text-slate-300 dark:text-slate-600 font-mono">—</span>
+                              ) : !canEdit && !canDelete && row.type !== 'BILL' ? (
                                 <span className="text-slate-300 dark:text-slate-600 font-mono">—</span>
                               ) : !canEdit && !canDelete && row.type === 'BILL' ? (
                                 <button
@@ -799,9 +872,10 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
       </div>
 
       {/* Record Payment Modal */}
-      {isRecordPaymentOpen && paymentTargetClearance && (
+      {isRecordPaymentOpen && (paymentTargetClearance || matchedAgent) && (
         <RecordClearancePaymentModal
           clearance={paymentTargetClearance}
+          agent={paymentTargetClearance ? null : matchedAgent}
           isOpen={isRecordPaymentOpen}
           onClose={() => {
             setIsRecordPaymentOpen(false);

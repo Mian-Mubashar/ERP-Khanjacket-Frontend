@@ -30,6 +30,7 @@ import { NewClearanceModal } from './NewClearanceModal';
 import { ClearanceBillModal } from './ClearanceBillModal';
 import { ClearanceKhataModal } from './ClearanceKhataModal';
 import { RecordClearancePaymentModal } from './RecordClearancePaymentModal';
+import { AddClearingAgentModal } from './AddClearingAgentModal';
 
 export const PurchasesList = ({ defaultTab }) => {
   const location = useLocation();
@@ -40,11 +41,13 @@ export const PurchasesList = ({ defaultTab }) => {
     currentUser,
     purchases = [], 
     clearances = [],
+    clearingAgents = [],
     clearanceSubTab = 'BILLS',
     setClearanceSubTab,
     updatePurchase,
     deletePurchase,
     deleteClearance,
+    deleteClearingAgent,
     setIsNewPurchaseOpen,
     isNewClearanceOpen,
     setIsNewClearanceOpen,
@@ -54,10 +57,6 @@ export const PurchasesList = ({ defaultTab }) => {
     canEdit,
     canDelete
   } = useApp();
-
-  if (isClearance && !isAdmin) {
-    return <Navigate to="/dashboard" replace />;
-  }
 
   // Search & Pagination for Purchases
   const [search, setSearch] = useState('');
@@ -71,8 +70,12 @@ export const PurchasesList = ({ defaultTab }) => {
   const [selectedClearanceForBill, setSelectedClearanceForBill] = useState(null);
   const [selectedClearanceForKhata, setSelectedClearanceForKhata] = useState(null);
   const [selectedClearanceForPayment, setSelectedClearanceForPayment] = useState(null);
+  const [selectedAgentForPayment, setSelectedAgentForPayment] = useState(null);
+  const [isClearancePaymentOpen, setIsClearancePaymentOpen] = useState(false);
   const [clearanceFilter, setClearanceFilter] = useState('ALL'); // 'ALL' | 'DUE' | 'PAID'
   const [editingClearance, setEditingClearance] = useState(null);
+  const [isAddAgentOpen, setIsAddAgentOpen] = useState(false);
+  const [editingAgent, setEditingAgent] = useState(null);
 
   // Search & Pagination for Clearing Agents (Khata Directory)
   const [agentSearch, setAgentSearch] = useState('');
@@ -254,6 +257,22 @@ export const PurchasesList = ({ defaultTab }) => {
     }
   };
 
+  const handleDeleteAgent = async (ag) => {
+    const isConfirmed = await confirmDelete({
+      title: `Delete Clearing Agent "${ag.agentName}"?`,
+      text: `Are you sure you want to delete clearing agent "${ag.agentName}" and all linked clearance bills & payments? This action cannot be undone.`,
+      confirmButtonText: 'Yes, Delete Agent'
+    });
+    if (isConfirmed) {
+      const res = await deleteClearingAgent(ag.id);
+      if (res?.success) {
+        showToast(`Clearing agent "${ag.agentName}" deleted successfully!`, 'success');
+      } else {
+        showError('Cannot Delete Agent', res?.message || 'Failed to delete clearing agent');
+      }
+    }
+  };
+
   const filteredPurchases = purchases.filter(p => 
     p.invoiceNo.toLowerCase().includes(search.toLowerCase()) ||
     p.supplierName.toLowerCase().includes(search.toLowerCase()) ||
@@ -290,26 +309,27 @@ export const PurchasesList = ({ defaultTab }) => {
 
   const totalClearanceDuty = clearances.reduce((s, c) => s + (Number(c.customDuty) || 0), 0);
   const totalClearanceExpenses = clearances.reduce((s, c) => s + (Number(c.totalExpenses) || 0), 0);
-  const totalClearanceGrand = clearances.reduce((s, c) => s + (Number(c.grandTotal) || 0), 0);
-  const totalClearancePaid = clearances.reduce((s, c) => s + (Number(c.paidAmount) || 0), 0);
-  const totalClearanceRemaining = clearances.reduce((s, c) => {
-    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
-    return s + rem;
-  }, 0);
-
-  const dueClearancesCount = clearances.filter(c => {
-    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
-    return rem > 0;
-  }).length;
-
-  const paidClearancesCount = clearances.filter(c => {
-    const grand = Number(c.grandTotal || 0);
-    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - Number(c.paidAmount || 0)));
-    return rem <= 0 && grand > 0;
-  }).length;
-
-  // Group clearances by Clearing Agent for Khata Directory
+  // Merge persisted ClearingAgents with Clearances so both Opening-only Khatas and bill-linked Khatas stay 100% synced
   const agentKhatas = useMemo(() => {
+    if (clearingAgents.length > 0) {
+      return clearingAgents.map(ag => ({
+        ...ag,
+        isAgentKhata: true,
+        agentName: ag.agentName || ag.name || 'BARCA TRADERS',
+        party: ag.party || 'TOOR HAJI',
+        consignee: ag.consignee || '',
+        agency: ag.agency || '',
+        port: ag.port || 'AKDP / DryPort',
+        openingBalance: Number(ag.openingBalance) || 0,
+        bills: Array.isArray(ag.bills) ? ag.bills : [],
+        allPayments: Array.isArray(ag.allPayments) ? ag.allPayments : [],
+        totalGrand: Number(ag.totalGrand) || 0,
+        totalPaid: Number(ag.totalPaid) || 0,
+        totalRemaining: Number(ag.totalRemaining) || 0,
+        status: ag.status || 'UNPAID'
+      }));
+    }
+
     const map = new Map();
     clearances.forEach(c => {
       const rawAgent = (c.clearingAgent || 'BARCA TRADERS').trim();
@@ -323,6 +343,7 @@ export const PurchasesList = ({ defaultTab }) => {
           consignee: c.consignee || '',
           agency: c.agency || '',
           port: c.port || 'AKDP / DryPort',
+          openingBalance: 0,
           bills: [],
           totalGrand: 0,
           totalPaid: 0,
@@ -360,7 +381,20 @@ export const PurchasesList = ({ defaultTab }) => {
         status
       };
     });
-  }, [clearances]);
+  }, [clearingAgents, clearances]);
+
+  const totalClearanceGrand = agentKhatas.length > 0
+    ? agentKhatas.reduce((s, a) => s + (Number(a.totalGrand) || 0), 0)
+    : clearances.reduce((s, c) => s + (Number(c.grandTotal) || 0), 0);
+  const totalClearancePaid = agentKhatas.length > 0
+    ? agentKhatas.reduce((s, a) => s + (Number(a.totalPaid) || 0), 0)
+    : clearances.reduce((s, c) => s + (Number(c.paidAmount) || 0), 0);
+  const totalClearanceRemaining = agentKhatas.length > 0
+    ? agentKhatas.reduce((s, a) => s + (Number(a.totalRemaining) || 0), 0)
+    : clearances.reduce((s, c) => {
+        const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
+        return s + rem;
+      }, 0);
 
   const filteredAgents = useMemo(() => {
     return agentKhatas.filter(ag => {
@@ -384,12 +418,27 @@ export const PurchasesList = ({ defaultTab }) => {
   const dueAgentsCount = agentKhatas.filter(a => a.totalRemaining > 0).length;
   const paidAgentsCount = agentKhatas.filter(a => a.totalRemaining <= 0 && a.totalGrand > 0).length;
 
+  const dueClearancesCount = clearances.filter(c => {
+    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
+    return rem > 0;
+  }).length;
+
+  const paidClearancesCount = clearances.filter(c => {
+    const grand = Number(c.grandTotal || 0);
+    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - Number(c.paidAmount || 0)));
+    return rem <= 0 && grand > 0;
+  }).length;
+
   // Live calculation for edit form
   const editItemsSubtotal = Number(editingPurchase?.itemsSubtotal) || 0;
   const editExtraExpenses = Math.max(0, Number(editForm.extraExpenses) || 0);
   const editTotalBill = editItemsSubtotal + editExtraExpenses;
   const editPaidAmount = Math.max(0, Number(editForm.paidAmount) || 0);
   const editRemaining = editTotalBill - editPaidAmount;
+
+  if (isClearance && !isAdmin) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   return (
     <div className="space-y-6">
@@ -398,68 +447,91 @@ export const PurchasesList = ({ defaultTab }) => {
       <div className="purchases-page-content space-y-6 print:hidden">
 
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
                 {isClearance ? 'Khan Traders Clearance' : 'China Purchases & Invoices'}
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700">
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 whitespace-nowrap">
                 {isClearance 
                   ? `${clearances.length} Duty Invoices`
                   : `${purchases.length} Shipments`}
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
               {isClearance
-                ? 'Barca Traders / Clearing agents duty breakdown, DryPort, railway, crane, and logistics vouchers'
+                ? 'Clearing agents Khata, customs duty breakdown, DryPort & logistics vouchers'
                 : 'China import consignments, multi-article container arrivals, and supplier bills'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
             {isClearance && (
-              <button
-                type="button"
-                onClick={() => downloadClearanceListPDF({ clearances })}
-                className="px-3.5 py-2 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold shadow-2xs transition-colors flex items-center gap-2 cursor-pointer"
-                title="Download Clearance Register PDF"
-              >
-                <Download className="w-4 h-4 text-slate-400" />
-                <span>Download PDF</span>
-              </button>
+              <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 divide-x divide-slate-200 dark:divide-slate-700/80 shadow-2xs overflow-hidden shrink-0">
+                <button
+                  type="button"
+                  onClick={() => downloadClearanceListPDF({ clearances })}
+                  className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="Download Clearance Register PDF"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>PDF</span>
+                </button>
+
+                {canEdit && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAgent(null);
+                        setIsAddAgentOpen(true);
+                      }}
+                      className="px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50/80 dark:hover:bg-indigo-950/40 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      title="Create New Clearing Agent Khata"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span>Add Agent Khata</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedClearanceForPayment(clearances[0] || null);
+                        setSelectedAgentForPayment(!clearances[0] ? (agentKhatas[0] || null) : null);
+                        setIsClearancePaymentOpen(true);
+                      }}
+                      className="px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/40 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      title="Record Clearance Payment to Agent"
+                    >
+                      <CreditCard className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Payment</span>
+                    </button>
+                  </>
+                )}
+              </div>
             )}
 
             {canEdit && (
               isClearance ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedClearanceForPayment(clearances[0] || null)}
-                    className="px-3.5 py-2 bg-white dark:bg-slate-900 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/30 text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300 border border-slate-200 dark:border-slate-800 hover:border-emerald-200 dark:hover:border-emerald-800/60 rounded-xl text-xs font-semibold shadow-2xs transition-all flex items-center gap-2 cursor-pointer"
-                    title="Record Clearance Payment to Agent"
-                  >
-                    <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span>Record Payment</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setEditingClearance(null);
-                      setIsNewClearanceOpen(true);
-                    }}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>+ New Clearance Bill</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingClearance(null);
+                    setIsNewClearanceOpen(true);
+                  }}
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>New Clearance Bill</span>
+                </button>
               ) : (
                 <button
+                  type="button"
                   onClick={() => setIsNewPurchaseOpen(true)}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   <span>New Purchase Bill</span>
                 </button>
               )
@@ -862,10 +934,12 @@ export const PurchasesList = ({ defaultTab }) => {
                         {/* Consignments */}
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span className="font-bold text-slate-900 dark:text-white">
-                            {ag.bills.length} Bill{ag.bills.length > 1 ? 's' : ''}
+                            {ag.bills.length} Bill{ag.bills.length === 1 ? '' : 's'}
                           </span>
                           <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate max-w-[160px]">
-                            {ag.bills.map(b => b.containerNumber).filter(Boolean).slice(0, 2).join(', ') || 'DryPort'}
+                            {ag.openingBalance > 0
+                              ? `Opening: Rs. ${Math.round(ag.openingBalance).toLocaleString()}`
+                              : (ag.bills.map(b => b.containerNumber).filter(Boolean).slice(0, 2).join(', ') || 'DryPort')}
                           </div>
                         </td>
 
@@ -921,12 +995,39 @@ export const PurchasesList = ({ defaultTab }) => {
                             {canEdit && (
                               <button
                                 type="button"
-                                onClick={() => setSelectedClearanceForPayment(ag.bills[0] || null)}
+                                onClick={() => {
+                                  setSelectedAgentForPayment(ag);
+                                  setSelectedClearanceForPayment(null);
+                                  setIsClearancePaymentOpen(true);
+                                }}
                                 className="px-2.5 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 rounded-lg border border-emerald-200/60 transition-colors flex items-center gap-1 cursor-pointer"
                                 title="Record Payment to Agent"
                               >
                                 <CreditCard className="w-3.5 h-3.5" />
                                 <span>Pay</span>
+                              </button>
+                            )}
+                            {canEdit && !String(ag.id).startsWith('agent-') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAgent(ag);
+                                  setIsAddAgentOpen(true);
+                                }}
+                                className="p-1.5 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors cursor-pointer"
+                                title="Edit Agent Khata"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canDelete && !String(ag.id).startsWith('agent-') && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAgent(ag)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                                title="Delete Agent Khata"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>
@@ -1460,7 +1561,9 @@ export const PurchasesList = ({ defaultTab }) => {
             onClick={() => {
               const item = activeClearanceDropdown.item;
               setActiveClearanceDropdown(null);
+              setSelectedAgentForPayment(null);
               setSelectedClearanceForPayment(item);
+              setIsClearancePaymentOpen(true);
             }}
             className="w-full px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 dark:hover:text-emerald-400 flex items-center gap-2 transition-colors cursor-pointer"
           >
@@ -1733,13 +1836,28 @@ export const PurchasesList = ({ defaultTab }) => {
       {/* Record Payment (Adaigi) Modal */}
       <RecordClearancePaymentModal
         clearance={selectedClearanceForPayment}
-        isOpen={!!selectedClearanceForPayment}
-        onClose={() => setSelectedClearanceForPayment(null)}
+        agent={selectedAgentForPayment}
+        isOpen={isClearancePaymentOpen}
+        onClose={() => {
+          setIsClearancePaymentOpen(false);
+          setSelectedClearanceForPayment(null);
+          setSelectedAgentForPayment(null);
+        }}
         onSuccess={(updated) => {
-          if (selectedClearanceForKhata && selectedClearanceForKhata.id === updated?.id) {
+          if (selectedClearanceForKhata && updated && selectedClearanceForKhata.id === updated?.id) {
             setSelectedClearanceForKhata(updated);
           }
         }}
+      />
+
+      {/* Add / Edit Clearing Agent Khata Modal */}
+      <AddClearingAgentModal
+        isOpen={isAddAgentOpen}
+        onClose={() => {
+          setIsAddAgentOpen(false);
+          setEditingAgent(null);
+        }}
+        editingAgent={editingAgent}
       />
 
     </div>

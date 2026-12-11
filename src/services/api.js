@@ -258,7 +258,7 @@ export const api = {
     markAllRead: () => request('/notifications/read-all', { method: 'PATCH' })
   },
 
-  // Container Duty & Port Clearance Bills (Barca Traders / Import Clearance)
+  // Container Duty & Port Clearance Bills & Agent Khatas
   clearances: {
     list: (params = {}) => {
       const query = new URLSearchParams(params).toString();
@@ -271,7 +271,15 @@ export const api = {
     recordPayment: (id, data) => request(`/clearances/${id}/payments`, { method: 'POST', body: JSON.stringify(data) }),
     getPayments: (id) => request(`/clearances/${id}/payments`),
     deletePayment: (paymentId) => request(`/clearances/payments/${paymentId}`, { method: 'DELETE' }),
-    updatePayment: (paymentId, data) => request(`/clearances/payments/${paymentId}`, { method: 'PUT', body: JSON.stringify(data) })
+    updatePayment: (paymentId, data) => request(`/clearances/payments/${paymentId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    listAgents: (params = {}) => {
+      const query = new URLSearchParams(params).toString();
+      return request(`/clearances/agents${query ? `?${query}` : ''}`);
+    },
+    createAgent: (data) => request('/clearances/agents', { method: 'POST', body: JSON.stringify(data) }),
+    updateAgent: (id, data) => request(`/clearances/agents/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteAgent: (id) => request(`/clearances/agents/${id}`, { method: 'DELETE' }),
+    recordAgentPayment: (agentId, data) => request(`/clearances/agents/${agentId}/payments`, { method: 'POST', body: JSON.stringify(data) })
   },
 
   // Customer Sales Returns (Maal Wapsi)

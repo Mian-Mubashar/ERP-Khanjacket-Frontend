@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { showToast, showError } from '../../utils/sweetalert';
 
-export const RecordClearancePaymentModal = ({ clearance, isOpen, onClose, onSuccess }) => {
-  const { recordClearancePayment, clearances = [] } = useApp();
+export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, onClose, onSuccess }) => {
+  const { recordClearancePayment, recordAgentClearancePayment, clearances = [], clearingAgents = [] } = useApp();
 
-  const [selectedClearanceId, setSelectedClearanceId] = useState('');
+  // targetValue format: 'BILL::<clearanceId>' | 'AGENT::<agentId>'
+  const [targetValue, setTargetValue] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [paymentMethod, setPaymentMethod] = useState('Bank Transfer / Wire');
@@ -27,8 +28,15 @@ export const RecordClearancePaymentModal = ({ clearance, isOpen, onClose, onSucc
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    if (!isOpen) return;
+    setErrorMsg('');
     if (clearance?.id) {
-      setSelectedClearanceId(clearance.id);
+      setTargetValue(`BILL::${clearance.id}`);
+    } else if (agent?.id && !String(agent.id).startsWith('agent-')) {
+      setTargetValue(`AGENT::${agent.id}`);
+    } else if (clearingAgents.length > 0) {
+      const withDue = clearingAgents.find(a => Number(a.totalRemaining || 0) > 0) || clearingAgents[0];
+      setTargetValue(`AGENT::${withDue.id}`);
     } else if (clearances.length > 0) {
       const withDue = clearances.find(c => {
         const grand = Number(c.grandTotal || 0);
@@ -36,27 +44,47 @@ export const RecordClearancePaymentModal = ({ clearance, isOpen, onClose, onSucc
         const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
         return rem > 0;
       }) || clearances[0];
-      setSelectedClearanceId(withDue?.id || '');
+      setTargetValue(`BILL::${withDue.id}`);
+    } else {
+      setTargetValue('');
     }
-  }, [clearance, clearances, isOpen]);
+  }, [clearance, agent, clearances, clearingAgents, isOpen]);
 
   if (!isOpen) return null;
 
-  const currentClearance = (clearances || []).find(c => String(c.id) === String(selectedClearanceId)) || clearance;
-  if (!currentClearance && clearances.length === 0) {
+  const isAgentTarget = targetValue.startsWith('AGENT::');
+  const targetId = targetValue.replace(/^(BILL|AGENT)::/, '');
+
+  const currentAgent = isAgentTarget
+    ? (clearingAgents.find(a => String(a.id) === String(targetId)) || agent)
+    : null;
+  const currentClearance = !isAgentTarget
+    ? (clearances.find(c => String(c.id) === String(targetId)) || clearance)
+    : null;
+
+  if (!currentAgent && !currentClearance && clearances.length === 0 && clearingAgents.length === 0) {
     return (
       <div className="fixed inset-0 z-[90] overflow-y-auto bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
         <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 text-center">
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-4">No clearance bills found to record payment against.</p>
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-4">
+            No clearing agents or clearance bills found. Click "+ Add Agent Khata" first.
+          </p>
           <button onClick={onClose} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold cursor-pointer">Close</button>
         </div>
       </div>
     );
   }
 
-  const grandTotal = Number(currentClearance?.grandTotal) || 0;
-  const paidAmount = Number(currentClearance?.paidAmount) || 0;
+  const grandTotal = isAgentTarget
+    ? (Number(currentAgent?.totalGrand) || 0)
+    : (Number(currentClearance?.grandTotal) || 0);
+  const paidAmount = isAgentTarget
+    ? (Number(currentAgent?.totalPaid) || 0)
+    : (Number(currentClearance?.paidAmount) || 0);
   const currentRemaining = Math.max(0, grandTotal - paidAmount);
+  const displayAgentName = isAgentTarget
+    ? (currentAgent?.agentName || currentAgent?.name || 'Agent')
+    : (currentClearance?.clearingAgent || 'Agent');
 
   const payNum = Math.max(0, Number(amount) || 0);
   const projectedRemaining = Math.max(0, currentRemaining - payNum);
@@ -72,17 +100,21 @@ export const RecordClearancePaymentModal = ({ clearance, isOpen, onClose, onSucc
 
     try {
       setIsSubmitting(true);
-      const res = await recordClearancePayment(currentClearance.id, {
+      const payload = {
         amount: payNum,
         date,
         paymentMethod,
         refNo: refNo.trim() || null,
         notes: notes.trim() || null
-      });
+      };
+
+      const res = isAgentTarget
+        ? await recordAgentClearancePayment(currentAgent.id, payload)
+        : await recordClearancePayment(currentClearance.id, payload);
 
       if (res?.success) {
-        showToast(`Paid Rs. ${payNum.toLocaleString()} to ${currentClearance.clearingAgent} recorded successfully!`, 'success');
-        if (onSuccess) onSuccess(res.clearance);
+        showToast(`Paid Rs. ${payNum.toLocaleString()} to ${displayAgentName} recorded successfully!`, 'success');
+        if (onSuccess) onSuccess(res.agent || res.clearance);
         onClose();
         setAmount('');
         setRefNo('');
@@ -112,7 +144,7 @@ export const RecordClearancePaymentModal = ({ clearance, isOpen, onClose, onSucc
                 Record Clearance Payment
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Agent: <strong className="text-slate-800 dark:text-slate-200">{currentClearance?.clearingAgent || 'Agent'}</strong> • Bill #{currentClearance?.invoiceNo || 'N/A'}
+                Agent: <strong className="text-slate-800 dark:text-slate-200">{displayAgentName}</strong> • {isAgentTarget ? 'General Khata Adaigi' : `Bill #${currentClearance?.invoiceNo || 'N/A'}`}
               </p>
             </div>
           </div>
@@ -134,30 +166,43 @@ export const RecordClearancePaymentModal = ({ clearance, isOpen, onClose, onSucc
             </div>
           )}
 
-          {/* Select Clearance Bill when not preselected */}
-          {!clearance && clearances.length > 0 && (
+          {/* Select Clearing Agent Khata or Specific Bill */}
+          {!clearance && (clearingAgents.length > 0 || clearances.length > 0) && (
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase mb-1">
-                Select Clearance Bill / Agent <span className="text-rose-500">*</span>
+                Select Clearing Agent Khata / Bill <span className="text-rose-500">*</span>
               </label>
               <select
-                value={selectedClearanceId}
+                value={targetValue}
                 onChange={(e) => {
-                  setSelectedClearanceId(e.target.value);
+                  setTargetValue(e.target.value);
                   setAmount('');
                 }}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white outline-hidden focus:border-emerald-500 cursor-pointer"
               >
-                {clearances.map(c => {
-                  const grand = Number(c.grandTotal || 0);
-                  const paid = Number(c.paidAmount || 0);
-                  const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
-                  return (
-                    <option key={c.id} value={c.id}>
-                      {c.clearingAgent} — Bill #{c.invoiceNo} (Due: Rs. {Math.round(rem).toLocaleString()})
-                    </option>
-                  );
-                })}
+                {clearingAgents.length > 0 && (
+                  <optgroup label="Clearing Agent Khatas (General / Opening Balance)">
+                    {clearingAgents.map(ag => (
+                      <option key={`AGENT::${ag.id}`} value={`AGENT::${ag.id}`}>
+                        {ag.agentName || ag.name} — Full Khata (Due: Rs. {Math.round(Number(ag.totalRemaining) || 0).toLocaleString()})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {clearances.length > 0 && (
+                  <optgroup label="Specific Clearance Bills">
+                    {clearances.map(c => {
+                      const grand = Number(c.grandTotal || 0);
+                      const paid = Number(c.paidAmount || 0);
+                      const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
+                      return (
+                        <option key={`BILL::${c.id}`} value={`BILL::${c.id}`}>
+                          {c.clearingAgent} — Bill #{c.invoiceNo} (Due: Rs. {Math.round(rem).toLocaleString()})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                )}
               </select>
             </div>
           )}

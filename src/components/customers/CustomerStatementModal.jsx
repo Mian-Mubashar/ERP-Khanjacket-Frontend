@@ -161,7 +161,6 @@ export const CustomerStatementModal = () => {
     const cleanBillNo = formatCleanBillNo(d.challanNo);
     const isDirect = d.isWithoutStock || d.articleNo === 'DIRECT-SALE';
     const billSource = resolveBillSource(d);
-    const articleLabel = isDirect ? (d.articleName || 'Direct Sale (Bina Stock)') : d.articleNo;
 
     events.push({
       id: `disp-${d.id}`,
@@ -171,10 +170,10 @@ export const CustomerStatementModal = () => {
       rawDate: new Date(d.date || d.createdAt || 0).getTime(),
       type: 'DISPATCH',
       ref: cleanBillNo ? `BILL-${cleanBillNo}` : d.challanNo,
-      desc: `Bill #${cleanBillNo} — ${articleLabel}`,
+      desc: isDirect ? `Bill #${cleanBillNo}` : `Bill #${cleanBillNo} — ${d.articleNo}`,
       subDesc: isDirect
-        ? `${d.destination ? `Muqam: ${d.destination}` : 'Direct Bill'}`
-        : `${(d.quantity || 0).toLocaleString()} pcs @ Rs. ${(d.unitSalePrice || 0).toLocaleString()} ${d.destination ? `| Muqam: ${d.destination}` : ''}`,
+        ? (d.destination ? `Muqam: ${d.destination}` : 'Direct Bill')
+        : `${(d.quantity || 0).toLocaleString()} pcs @ Rs. ${(d.unitSalePrice || 0).toLocaleString()}${d.destination ? ` | Muqam: ${d.destination}` : ''}`,
       debit: Number(d.totalSaleAmount) || 0,
       credit: 0
     });
@@ -435,83 +434,103 @@ export const CustomerStatementModal = () => {
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 transition-colors">
         
-        {/* Clean, Simple Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 shrink-0">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Khata Statement
-              </h2>
-              <span className="text-xs text-slate-400">•</span>
-              <span className="text-base font-semibold text-slate-700 dark:text-slate-200">
-                {activeCustomer.shopName}
-              </span>
+        {/* Premium Modal Header */}
+        <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white dark:bg-slate-900 shrink-0">
+          <div className="flex items-start sm:items-center justify-between gap-3 min-w-0">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
+                  {activeCustomer.shopName}
+                </h2>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 shrink-0">
+                  Khata
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                {[activeCustomer.shopkeeperName, activeCustomer.city, activeCustomer.phone, activeCustomer.phone2]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </p>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {activeCustomer.shopkeeperName} • {activeCustomer.city} {activeCustomer.phone ? `• ${activeCustomer.phone}` : ''} {activeCustomer.phone2 ? `• ${activeCustomer.phone2}` : ''}
-            </p>
+
+            <button
+              type="button"
+              onClick={() => setSelectedCustomerKhata(null)}
+              className="md:hidden p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0"
+              title="Close Modal"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap md:flex-nowrap shrink-0">
             {canEdit && (
               <>
                 <button
                   type="button"
-                  onClick={handleOpenEdit}
-                  className="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors font-medium cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                  title="Edit Khata & Shopkeeper Details"
+                  onClick={handleOpenOutward}
+                  className="px-3.5 py-2 text-xs text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-xl transition-colors font-bold cursor-pointer flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0"
                 >
-                  <Pencil className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Edit</span>
+                  <Truck className="w-3.5 h-3.5 shrink-0" />
+                  <span>+ New Bill</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenPayment}
-                  className="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors font-medium cursor-pointer flex items-center gap-1.5"
+                  className="px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 border border-emerald-200/80 dark:border-emerald-800 rounded-xl transition-colors font-bold cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  title="Receive Payment (Wasooli)"
                 >
-                  <Wallet className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Receive Payment</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCustomerForWapsi(activeCustomer);
-                    setIsRecordMaalWapsiOpen(true);
-                  }}
-                  className="px-3 py-1.5 text-xs text-purple-700 dark:text-purple-300 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 rounded-lg transition-colors font-medium cursor-pointer flex items-center gap-1.5"
-                  title="Record Sales Return for this shopkeeper"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                  <span>Sales Return</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleOpenOutward}
-                  className="px-3 py-1.5 text-xs text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors font-semibold cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                >
-                  <Truck className="w-3.5 h-3.5" />
-                  <span>+ New Bill</span>
+                  <Wallet className="w-3.5 h-3.5 shrink-0" />
+                  <span>Payment</span>
                 </button>
               </>
             )}
 
-            <button
-              type="button"
-              onClick={() => downloadCustomerKhataPDF(activeCustomer, customerDispatches, customerPayHistory, customerReturnHistory)}
-              className="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors font-medium cursor-pointer flex items-center gap-1.5"
-              title="Download Statement PDF"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">PDF</span>
-            </button>
+            {/* Compact Unified Utility Toolbar */}
+            <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 divide-x divide-slate-200 dark:divide-slate-700/80 overflow-hidden shrink-0">
+              {canEdit && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCustomerForWapsi(activeCustomer);
+                      setIsRecordMaalWapsiOpen(true);
+                    }}
+                    className="px-2.5 py-2 text-xs font-semibold text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                    title="Record Sales Return (Maal Wapsi)"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span>Return</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenEdit}
+                    className="px-2.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                    title="Edit Shopkeeper Details"
+                  >
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    <span>Edit</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => downloadCustomerKhataPDF(activeCustomer, customerDispatches, customerPayHistory, customerReturnHistory, { sourceFilter })}
+                className="px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                title="Download Statement PDF"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>PDF</span>
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={() => setSelectedCustomerKhata(null)}
-              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              className="hidden md:inline-flex p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer shrink-0"
               title="Close Modal"
             >
               <X className="w-4 h-4" />
@@ -659,22 +678,24 @@ export const CustomerStatementModal = () => {
           {activeTab === 'LEDGER' && (
             <div className="space-y-3">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
                       <th className="py-2.5 px-3 w-10 text-center">#</th>
-                      <th className="py-2.5 px-3 w-24">Date</th>
+                      <th className="py-2.5 px-3 w-24 whitespace-nowrap">Date</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Source</th>
                       <th className="py-2.5 px-4">Description</th>
-                      <th className="py-2.5 px-3 text-right">Debit (+)</th>
-                      <th className="py-2.5 px-3 text-right">Credit (-)</th>
-                      <th className="py-2.5 px-3 text-right">Balance</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Debit (+)</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Credit (-)</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Balance</th>
                       <th className="py-2.5 px-3 text-center w-12">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-slate-700 dark:text-slate-300 font-mono">
                     {filteredLedgerRows.length === 0 ? (
                       <tr>
-                        <td colSpan="7" className="py-8 text-center text-slate-400 font-sans">
+                        <td colSpan="8" className="py-8 text-center text-slate-400 font-sans">
                           {sourceFilter === 'ALL'
                             ? 'No transactions recorded yet for this customer.'
                             : `No bills found from ${sourceFilter} for this customer.`}
@@ -692,36 +713,43 @@ export const CustomerStatementModal = () => {
                           <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap text-[11px]">
                             {row.date}
                           </td>
-                          <td className="py-2.5 px-4 font-sans">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {row.type === 'DISPATCH' && row.billSource && (
-                                <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${getBillSourceBadgeClass(row.billSource)}`}>
-                                  {row.billSource}
-                                </span>
-                              )}
-                              {row.type === 'RETURN' && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/60 dark:border-purple-800">
-                                  <RotateCcw className="w-2.5 h-2.5" />
-                                  Sales Return
-                                </span>
-                              )}
-                              <span className="font-medium text-slate-900 dark:text-white text-xs">
-                                {row.desc}
+                          <td className="py-2.5 px-3 font-sans whitespace-nowrap">
+                            {row.type === 'DISPATCH' && row.billSource ? (
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${getBillSourceBadgeClass(row.billSource)}`}>
+                                {row.billSource}
                               </span>
-                            </div>
+                            ) : row.type === 'OPENING' ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/80">
+                                Opening
+                              </span>
+                            ) : row.type === 'PAYMENT' ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/80">
+                                Wasooli
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/60 dark:border-purple-800">
+                                <RotateCcw className="w-2.5 h-2.5" />
+                                Return
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 font-sans">
+                            <span className="font-semibold text-slate-900 dark:text-white text-xs block">
+                              {row.desc}
+                            </span>
                             {row.subDesc && (
                               <span className="text-[11px] text-slate-400 block mt-0.5">
                                 {row.subDesc}
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-right text-slate-800 dark:text-slate-200">
+                          <td className="py-2.5 px-3 text-right text-slate-800 dark:text-slate-200 whitespace-nowrap">
                             {row.debit > 0 ? `Rs. ${row.debit.toLocaleString()}` : '—'}
                           </td>
-                          <td className="py-2.5 px-3 text-right text-slate-800 dark:text-slate-200">
+                          <td className="py-2.5 px-3 text-right text-slate-800 dark:text-slate-200 whitespace-nowrap">
                             {row.credit > 0 ? `Rs. ${row.credit.toLocaleString()}` : '—'}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-white">
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">
                             Rs. {row.runningBalance.toLocaleString()}
                           </td>
                           <td className="py-2.5 px-3 text-center whitespace-nowrap">
@@ -754,13 +782,13 @@ export const CustomerStatementModal = () => {
                   {ledgerRows.length > 0 && (
                     <tfoot>
                       <tr className="bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 font-bold text-xs">
-                        <td colSpan="3" className="py-2.5 px-4 text-slate-700 dark:text-slate-300 font-sans">
+                        <td colSpan="4" className="py-2.5 px-4 text-slate-700 dark:text-slate-300 font-sans">
                           Net Balance Due
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-slate-800 dark:text-slate-200">
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-800 dark:text-slate-200 whitespace-nowrap">
                           Rs. {Math.round(totalBilled + openingBalance).toLocaleString()}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-slate-800 dark:text-slate-200">
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-800 dark:text-slate-200 whitespace-nowrap">
                           <div>Rs. {Math.round(totalPaid + totalReturned).toLocaleString()}</div>
                           {totalReturned > 0 && (
                             <div className="text-[10px] text-purple-600 dark:text-purple-400 font-normal">
@@ -768,7 +796,7 @@ export const CustomerStatementModal = () => {
                             </div>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-slate-900 dark:text-white text-sm">
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-900 dark:text-white text-sm whitespace-nowrap">
                           <span className={currentNetBalance > 0 ? 'text-rose-600 dark:text-rose-400' : currentNetBalance < 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}>
                             Rs. {Math.round(Math.abs(currentNetBalance)).toLocaleString()}
                           </span>
@@ -781,6 +809,7 @@ export const CustomerStatementModal = () => {
                     </tfoot>
                   )}
                 </table>
+                </div>
 
                 <Pagination
                   currentPage={ledgerPage}
@@ -835,7 +864,9 @@ export const CustomerStatementModal = () => {
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="font-medium text-slate-900 dark:text-white">{d.articleNo}</span>
-                            <span className="text-[10px] text-slate-400 block">{d.articleName}</span>
+                            <span className="text-[10px] text-slate-400 block">
+                              {(d.isWithoutStock || d.articleNo === 'DIRECT-SALE') ? 'Direct Bill' : d.articleName}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono">{d.quantity} pcs</td>
                           <td className="py-2.5 px-3 text-right font-mono">Rs. {d.unitSalePrice?.toLocaleString()}</td>

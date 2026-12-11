@@ -30,6 +30,7 @@ export const Sidebar = ({ activeTab, setActiveTab: originalSetActiveTab }) => {
     suppliers, 
     purchases,
     clearances = [],
+    clearingAgents = [],
     cities,
     customers,
     sidebarCollapsed,
@@ -51,13 +52,14 @@ export const Sidebar = ({ activeTab, setActiveTab: originalSetActiveTab }) => {
   const isAdmin = currentUser?.role?.toLowerCase() === 'admin';
 
   const uniqueClearingAgentsCount = useMemo(() => {
+    if (clearingAgents.length > 0) return clearingAgents.length;
     const set = new Set();
     (clearances || []).forEach(c => {
       const name = (c.clearingAgent || 'BARCA TRADERS').trim().toLowerCase();
       if (name) set.add(name);
     });
     return set.size;
-  }, [clearances]);
+  }, [clearingAgents, clearances]);
 
   // All menu sections are CLOSED by default as requested: "by default ya menu drop down na rhe means band rhe, click per dropdown ho"
   const [expandedSections, setExpandedSections] = useState({

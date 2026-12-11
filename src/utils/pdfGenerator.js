@@ -2857,7 +2857,7 @@ export const downloadClearanceKhataPDF = ({
     const tableRows = transactions.map((t, idx) => [
       idx + 1,
       t.date || '-',
-      t.type === 'BILL' ? 'BILL' : 'PAID',
+      t.type === 'OPENING' ? 'OPENING' : t.type === 'BILL' ? 'BILL' : 'PAID',
       t.ref || '-',
       t.description || (t.type === 'BILL' ? 'Clearance & Port Duty' : 'Installment Payment'),
       t.debit > 0 ? formatPKR(t.debit) : '—',

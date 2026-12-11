@@ -173,6 +173,7 @@ export const AppProvider = ({ children }) => {
   const [categories, setCategories] = useState([]);
   const [warehouseLocations, setWarehouseLocations] = useState([]);
   const [clearances, setClearances] = useState([]);
+  const [clearingAgents, setClearingAgents] = useState([]);
   const [customerReturns, setCustomerReturns] = useState([]);
 
   // SubTab & Modals visibility
@@ -246,6 +247,7 @@ export const AppProvider = ({ children }) => {
         customerPaymentsRes,
         supplierPaymentsRes,
         clearancesRes,
+        clearingAgentsRes,
         customerReturnsRes
       ] = await Promise.allSettled([
         api.articles.list(),
@@ -263,6 +265,7 @@ export const AppProvider = ({ children }) => {
         api.customers.listPayments(),
         api.suppliers.listPayments(),
         api.clearances.list(),
+        api.clearances.listAgents(),
         api.customerReturns.list()
       ]);
 
@@ -324,6 +327,9 @@ export const AppProvider = ({ children }) => {
       }
       if (clearancesRes.status === 'fulfilled' && clearancesRes.value?.data) {
         setClearances(clearancesRes.value.data);
+      }
+      if (clearingAgentsRes.status === 'fulfilled' && clearingAgentsRes.value?.data) {
+        setClearingAgents(clearingAgentsRes.value.data);
       }
       if (customerReturnsRes.status === 'fulfilled' && customerReturnsRes.value?.data) {
         setCustomerReturns(customerReturnsRes.value.data);
@@ -536,14 +542,80 @@ export const AppProvider = ({ children }) => {
   };
 
   // ==========================================
-  // DYNAMIC ACTIONS: CONTAINER CLEARANCES & DUTY
+  // DYNAMIC ACTIONS: CONTAINER CLEARANCES & AGENT KHATAS
   // ==========================================
+  const refreshClearanceState = () => {
+    Promise.allSettled([api.clearances.list(), api.clearances.listAgents()])
+      .then(([clrRes, agRes]) => {
+        if (clrRes.status === 'fulfilled' && clrRes.value?.data) setClearances(clrRes.value.data);
+        if (agRes.status === 'fulfilled' && agRes.value?.data) setClearingAgents(agRes.value.data);
+      })
+      .catch(() => {});
+  };
+
+  const addClearingAgent = async (agentData) => {
+    try {
+      const res = await api.clearances.createAgent(agentData);
+      if (res?.success && res?.data) {
+        setClearingAgents(prev => [...(prev || []).filter(a => a.id !== res.data.id), res.data].sort((a, b) =>
+          (a.agentName || a.name || '').localeCompare(b.agentName || b.name || '', undefined, { sensitivity: 'base' })
+        ));
+        refreshClearanceState();
+        return { success: true, agent: res.data };
+      }
+      return { success: false, message: res?.message || 'Failed to create clearing agent Khata' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Error creating clearing agent Khata' };
+    }
+  };
+
+  const updateClearingAgent = async (id, data) => {
+    try {
+      const res = await api.clearances.updateAgent(id, data);
+      if (res?.success && res?.data) {
+        setClearingAgents(prev => (prev || []).map(a => a.id === id ? res.data : a));
+        refreshClearanceState();
+        return { success: true, agent: res.data };
+      }
+      return { success: false, message: res?.message || 'Failed to update clearing agent' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Error updating clearing agent' };
+    }
+  };
+
+  const deleteClearingAgent = async (id) => {
+    try {
+      const res = await api.clearances.deleteAgent(id);
+      if (res?.success) {
+        setClearingAgents(prev => (prev || []).filter(a => a.id !== id));
+        refreshClearanceState();
+        return { success: true };
+      }
+      return { success: false, message: res?.message || 'Failed to delete clearing agent' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Error deleting clearing agent' };
+    }
+  };
+
+  const recordAgentClearancePayment = async (agentId, paymentData) => {
+    try {
+      const res = await api.clearances.recordAgentPayment(agentId, paymentData);
+      if (res?.success && res?.data) {
+        refreshClearanceState();
+        return { success: true, payment: res.data.payment, agent: res.data.agent, clearance: res.data.clearance };
+      }
+      return { success: false, message: res?.message || 'Failed to record clearance payment' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Error recording clearance payment' };
+    }
+  };
+
   const addClearance = async (clearanceData) => {
     try {
       const res = await api.clearances.create(clearanceData);
       if (res?.success && res?.data) {
         setClearances(prev => [res.data, ...(prev || [])]);
-        api.clearances.list().then(r => r?.data && setClearances(r.data)).catch(() => {});
+        refreshClearanceState();
         return { success: true, clearance: res.data };
       }
       return { success: false, message: res?.message || 'Failed to save clearance bill' };
@@ -557,7 +629,7 @@ export const AppProvider = ({ children }) => {
       const res = await api.clearances.update(id, data);
       if (res?.success && res?.data) {
         setClearances(prev => (prev || []).map(c => c.id === id ? res.data : c));
-        api.clearances.list().then(r => r?.data && setClearances(r.data)).catch(() => {});
+        refreshClearanceState();
         return { success: true, clearance: res.data };
       }
       return { success: false, message: res?.message || 'Failed to update clearance bill' };
@@ -571,7 +643,7 @@ export const AppProvider = ({ children }) => {
       const res = await api.clearances.delete(id);
       if (res?.success) {
         setClearances(prev => (prev || []).filter(c => c.id !== id));
-        api.clearances.list().then(r => r?.data && setClearances(r.data)).catch(() => {});
+        refreshClearanceState();
         return { success: true };
       }
       return { success: false, message: res?.message || 'Failed to delete clearance bill' };
@@ -587,7 +659,7 @@ export const AppProvider = ({ children }) => {
         if (res.data?.clearance) {
           setClearances(prev => (prev || []).map(c => c.id === clearanceId ? res.data.clearance : c));
         }
-        api.clearances.list().then(r => r?.data && setClearances(r.data)).catch(() => {});
+        refreshClearanceState();
         return { success: true, payment: res.data.payment, clearance: res.data.clearance };
       }
       return { success: false, message: res?.message || 'Failed to record clearance payment' };
@@ -603,7 +675,7 @@ export const AppProvider = ({ children }) => {
         if (res.data?.clearance) {
           setClearances(prev => (prev || []).map(c => c.id === res.data.clearance.id ? res.data.clearance : c));
         }
-        api.clearances.list().then(r => r?.data && setClearances(r.data)).catch(() => {});
+        refreshClearanceState();
         return { success: true, clearance: res.data?.clearance };
       }
       return { success: false, message: res?.message || 'Failed to delete clearance payment' };
@@ -619,7 +691,7 @@ export const AppProvider = ({ children }) => {
         if (res.data?.clearance) {
           setClearances(prev => (prev || []).map(c => c.id === res.data.clearance.id ? res.data.clearance : c));
         }
-        api.clearances.list().then(r => r?.data && setClearances(r.data)).catch(() => {});
+        refreshClearanceState();
         return { success: true, payment: res.data?.payment, clearance: res.data?.clearance };
       }
       return { success: false, message: res?.message || 'Failed to update clearance payment' };
@@ -1545,6 +1617,7 @@ export const AppProvider = ({ children }) => {
         warehouseLocations,
         setWarehouseLocations,
         clearances,
+        clearingAgents,
 
         // Dynamic MySQL Persistence Actions
         addArticle,
@@ -1581,6 +1654,10 @@ export const AppProvider = ({ children }) => {
         recordClearancePayment,
         deleteClearancePayment,
         updateClearancePayment,
+        addClearingAgent,
+        updateClearingAgent,
+        deleteClearingAgent,
+        recordAgentClearancePayment,
         addOutward,
         updateOutward,
         deleteOutward,

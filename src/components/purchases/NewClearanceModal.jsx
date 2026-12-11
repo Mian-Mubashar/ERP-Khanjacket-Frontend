@@ -17,8 +17,22 @@ import {
 import { showToast, showError } from '../../utils/sweetalert';
 
 export const NewClearanceModal = ({ isOpen, onClose, editingClearance = null }) => {
-  const { addClearance, updateClearance } = useApp();
+  const { addClearance, updateClearance, clearingAgents = [] } = useApp();
   const isSubmittingRef = useRef(false);
+
+  const handleSelectExistingAgent = (agentId) => {
+    const found = clearingAgents.find(a => a.id === agentId);
+    if (!found) return;
+    setForm(prev => ({
+      ...prev,
+      clearingAgent: found.agentName || found.name || prev.clearingAgent,
+      party: found.party || prev.party,
+      consignee: found.consignee || prev.consignee,
+      agency: found.agency || prev.agency,
+      port: found.port || prev.port,
+      contactPhone: found.phone || prev.contactPhone
+    }));
+  };
 
   const getDefaultForm = (item) => ({
     invoiceNo: item?.invoiceNo || '',
@@ -213,10 +227,26 @@ export const NewClearanceModal = ({ isOpen, onClose, editingClearance = null }) 
 
           {/* 1. Header Information (Consignee, Party, Container #, GD #, BL #) */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
-              <Ship className="w-3.5 h-3.5 text-amber-500" />
-              <span>Container & Consignment Identification</span>
-            </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+                <Ship className="w-3.5 h-3.5 text-amber-500" />
+                <span>Container & Consignment Identification</span>
+              </h3>
+              {clearingAgents.length > 0 && !editingClearance && (
+                <select
+                  defaultValue=""
+                  onChange={(e) => handleSelectExistingAgent(e.target.value)}
+                  className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-semibold text-amber-800 dark:text-amber-300 outline-hidden cursor-pointer"
+                >
+                  <option value="">Quick Fill Saved Agent...</option>
+                  {clearingAgents.map(ag => (
+                    <option key={ag.id} value={ag.id}>
+                      {ag.agentName || ag.name} ({ag.port || 'AKDP'})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div>
