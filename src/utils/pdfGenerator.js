@@ -2519,7 +2519,8 @@ export const downloadClearancePDF = (clearance = {}) => {
     const totalPortExpenses = shippingLine + portPayment + clearanceCharges + dryPort + service + agency + inst + road + driver + consignee + crane + railway + other;
     const grandTotal = Number(c.grandTotal) || (customDuty + totalPortExpenses);
     const paidAmount = Number(c.paidAmount) || 0;
-    const remainingAmount = Math.max(0, grandTotal - paidAmount);
+    const isRecvBill = String(c.billType || 'PAYABLE').toUpperCase() === 'RECEIVABLE';
+    const remainingAmount = Number(c.remainingAmount !== undefined ? c.remainingAmount : (isRecvBill ? paidAmount - grandTotal : grandTotal - paidAmount));
 
     let currentY = drawHeader(
       doc,
@@ -2690,20 +2691,20 @@ export const downloadClearancePDF = (clearance = {}) => {
     doc.setFont('courier', 'bold');
     doc.text(formatPKR(grandTotal), boxX + boxWidth - 4, currentY + 20, { align: 'right' });
 
-    // Paid to Agent
+    // Paid / Received
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(16, 185, 129); // emerald-600
-    doc.text('Paid to Agent (Adaigi):', boxX + 4, currentY + 26);
+    doc.text(isRecvBill ? 'Received Back (Wasooli):' : 'Paid to Agent (Adaigi):', boxX + 4, currentY + 26);
     doc.setFont('courier', 'bold');
     doc.text(`- ${formatPKR(paidAmount)}`, boxX + boxWidth - 4, currentY + 26, { align: 'right' });
 
-    // Remaining Baqaya Due
+    // Remaining Balance (Dena / Lena)
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(remainingAmount > 0 ? 225 : 16, remainingAmount > 0 ? 29 : 185, remainingAmount > 0 ? 72 : 129);
-    doc.text('Khata Baqaya Due (Dena Hai):', boxX + 4, currentY + 32);
+    doc.setTextColor(remainingAmount > 0 ? 225 : remainingAmount < 0 ? 5 : 71, remainingAmount > 0 ? 29 : remainingAmount < 0 ? 150 : 85, remainingAmount > 0 ? 72 : remainingAmount < 0 ? 105 : 105);
+    doc.text(remainingAmount > 0 ? 'Khata Payable (Dena Hai):' : remainingAmount < 0 ? 'Khata Receivable (Lena Hai):' : 'Khata Settled:', boxX + 4, currentY + 32);
     doc.setFont('courier', 'bold');
-    doc.text(formatPKR(remainingAmount), boxX + boxWidth - 4, currentY + 32, { align: 'right' });
+    doc.text(formatPKR(Math.abs(remainingAmount)), boxX + boxWidth - 4, currentY + 32, { align: 'right' });
 
     // If payment history exists, render payments ledger below or on next page
     const payments = Array.isArray(c.payments) ? [...c.payments].sort((a, b) => new Date(b.date) - new Date(a.date)) : [];
@@ -2780,6 +2781,7 @@ export const downloadClearanceKhataPDF = ({
   transactions = [],
   totalBilled = 0,
   totalPaid = 0,
+  totalReceived = 0,
   totalRemaining = 0,
   isCleared = false,
   isPartial = false
@@ -2810,28 +2812,37 @@ export const downloadClearanceKhataPDF = ({
     doc.text(`Consignee: ${consigneeName || 'N/A'}  |  Port: ${portName || 'Port Qasim / DryPort'}`, 18, currentY + 17);
     doc.text(`Bills Included: ${targetBills.length} Consignment Clearance Bill(s)`, 18, currentY + 22);
 
-    // Balance Due Banner (Right)
-    const isDue = totalRemaining > 0;
-    doc.setFillColor(isDue ? 254 : 240, isDue ? 242 : 253, isDue ? 242 : 244);
-    doc.setDrawColor(isDue ? 254 : 187, isDue ? 205 : 247, isDue ? 211 : 208);
+    // Balance Banner (Right): > 0 Payable (Dena), < 0 Receivable (Lena), 0 Settled
+    const isPayable = totalRemaining > 0;
+    const isReceivable = totalRemaining < 0;
+    doc.setFillColor(isPayable ? 254 : isReceivable ? 236 : 241, isPayable ? 242 : isReceivable ? 253 : 245, isPayable ? 242 : isReceivable ? 245 : 249);
+    doc.setDrawColor(isPayable ? 254 : isReceivable ? 167 : 203, isPayable ? 205 : isReceivable ? 243 : 213, isPayable ? 211 : isReceivable ? 208 : 225);
     doc.roundedRect(122, currentY + 3.5, 69, 17, 2, 2, 'FD');
 
     doc.setFontSize(7);
-    doc.setTextColor(isDue ? 225 : 16, isDue ? 29 : 185, isDue ? 72 : 129);
+    doc.setTextColor(isPayable ? 225 : isReceivable ? 5 : 71, isPayable ? 29 : isReceivable ? 150 : 85, isPayable ? 72 : isReceivable ? 105 : 105);
     doc.setFont('helvetica', 'bold');
-    doc.text(isDue ? 'OUTSTANDING BALANCE DUE' : 'KHATA FULLY SETTLED / CLEARED', 125, currentY + 8.5);
+    doc.text(
+      isPayable ? 'PAYABLE BALANCE (DENA HAI)' : isReceivable ? 'RECEIVABLE BALANCE (LENA HAI)' : 'KHATA SETTLED / NIL',
+      125,
+      currentY + 8.5
+    );
     doc.setFontSize(11);
     doc.setFont('helvetica', 'bold');
-    doc.text(formatPKR(totalRemaining), 125, currentY + 16.5);
+    doc.text(formatPKR(Math.abs(totalRemaining)), 125, currentY + 16.5);
 
     currentY += 28;
 
     // 3 Metric Mini Cards
     const cardW = 58;
     const metrics = [
-      { label: 'Total Billed Charges', val: formatPKR(totalBilled), color: [15, 23, 42] },
-      { label: 'Total Paid (Adaigi)', val: formatPKR(totalPaid), color: [16, 185, 129] },
-      { label: 'Net Baqaya Payable', val: formatPKR(totalRemaining), color: isDue ? [225, 29, 72] : [16, 185, 129] }
+      { label: 'Total Charges / Opening', val: formatPKR(totalBilled), color: [15, 23, 42] },
+      { label: totalReceived > 0 ? `Paid Out / Recv: ${formatPKR(totalReceived)}` : 'Total Paid Out (Diya)', val: formatPKR(totalPaid), color: [15, 23, 42] },
+      {
+        label: isPayable ? 'Net Payable (Dena Hai)' : isReceivable ? 'Net Receivable (Lena Hai)' : 'Net Balance',
+        val: formatPKR(Math.abs(totalRemaining)),
+        color: isPayable ? [225, 29, 72] : isReceivable ? [5, 150, 105] : [71, 85, 105]
+      }
     ];
 
     metrics.forEach((m, i) => {
@@ -2854,20 +2865,29 @@ export const downloadClearanceKhataPDF = ({
     currentY += 18;
 
     // Table rows
-    const tableRows = transactions.map((t, idx) => [
-      idx + 1,
-      t.date || '-',
-      t.type === 'OPENING' ? 'OPENING' : t.type === 'BILL' ? 'BILL' : 'PAID',
-      t.ref || '-',
-      t.description || (t.type === 'BILL' ? 'Clearance & Port Duty' : 'Installment Payment'),
-      t.debit > 0 ? formatPKR(t.debit) : '—',
-      t.credit > 0 ? formatPKR(t.credit) : '—',
-      formatPKR(t.runningBalance)
-    ]);
+    const tableRows = transactions.map((t, idx) => {
+      const balTag = t.runningBalance > 0 ? ' (Pay)' : t.runningBalance < 0 ? ' (Recv)' : '';
+      return [
+        idx + 1,
+        t.date || '-',
+        t.type === 'OPENING'
+          ? 'OPENING'
+          : t.type === 'BILL'
+            ? (t.billType === 'RECEIVABLE' ? 'BILL (LENA)' : 'BILL')
+            : t.paymentType === 'RECEIVED'
+              ? 'RECV'
+              : 'PAID',
+        t.ref || '-',
+        t.description || (t.type === 'BILL' ? 'Clearance & Port Duty' : 'Payment Entry'),
+        t.debit > 0 ? formatPKR(t.debit) : '—',
+        t.credit > 0 ? formatPKR(t.credit) : '—',
+        `${formatPKR(Math.abs(t.runningBalance))}${balTag}`
+      ];
+    });
 
     autoTable(doc, {
       startY: currentY,
-      head: [['#', 'Date', 'Type', 'Ref #', 'Particulars & Description', 'Debit (+)', 'Credit (-)', 'Balance (=)']],
+      head: [['#', 'Date', 'Type', 'Ref #', 'Particulars & Description', 'Payable (+)', 'Paid / Adv (-)', 'Balance']],
       body: tableRows.length ? tableRows : [['-', '-', '-', '-', 'No transactions logged', '—', '—', 'Rs. 0']],
       theme: 'grid',
       headStyles: {

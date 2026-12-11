@@ -12,7 +12,6 @@ import { showToast } from '../../utils/sweetalert';
 import { SearchableSelect } from '../common/SearchableSelect';
 
 const getTodayDate = () => new Date().toISOString().split('T')[0];
-const generateReturnSlipNo = () => `SR-${Date.now().toString().slice(-4)}`;
 
 export const RecordMaalWapsiModal = () => {
   const {
@@ -27,57 +26,47 @@ export const RecordMaalWapsiModal = () => {
 
   const [customerId, setCustomerId] = useState('');
   const [articleNo, setArticleNo] = useState('');
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
   const [reason, setReason] = useState('Unsold / Stock Return');
   const [restoreStock, setRestoreStock] = useState(true);
   const [date, setDate] = useState(getTodayDate);
-  const [returnSlipNo, setReturnSlipNo] = useState(generateReturnSlipNo);
+  const [returnSlipNo, setReturnSlipNo] = useState('');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Sync when modal opens or customer is preselected
+  // Reset form cleanly whenever modal opens (blank inputs unless opened from a customer's Khata)
   useEffect(() => {
     if (isRecordMaalWapsiOpen) {
-      setReturnSlipNo(generateReturnSlipNo());
+      setCustomerId(selectedCustomerForWapsi?.id || '');
+      setArticleNo('');
+      setQuantity('');
+      setUnitPrice('');
+      setReturnSlipNo('');
       setDate(getTodayDate());
       setErrorMsg('');
-      setQuantity(1);
       setRestoreStock(true);
       setReason('Unsold / Stock Return');
       setNotes('');
-
-      if (selectedCustomerForWapsi) {
-        setCustomerId(selectedCustomerForWapsi.id);
-      } else if (customers.length > 0) {
-        setCustomerId(prev => prev || customers[0].id);
-      }
-
-      if (articles.length > 0 && !articleNo) {
-        setArticleNo(articles[0].articleNo);
-        setUnitPrice(articles[0].unitSalePrice || articles[0].unitCost || 0);
-      }
+      setIsSubmitting(false);
+      isSubmittingRef.current = false;
     }
-  }, [isRecordMaalWapsiOpen, selectedCustomerForWapsi, customers, articles]);
+  }, [isRecordMaalWapsiOpen, selectedCustomerForWapsi]);
 
-  // When article changes, set default unit price
+  // Update selected article without pre-filling rate blindly
   const handleArticleChange = (selectedNo) => {
     setArticleNo(selectedNo);
-    const art = articles.find(a => a.articleNo === selectedNo);
-    if (art) {
-      setUnitPrice(art.unitSalePrice || art.unitCost || 0);
-    }
   };
 
   if (!isRecordMaalWapsiOpen) return null;
 
-  const currentCustomer = customers.find(c => c.id === customerId) || customers[0];
-  const currentArticle = articles.find(a => a.articleNo === articleNo);
+  const currentCustomer = customers.find(c => c.id === customerId) || null;
+  const currentArticle = articles.find(a => a.articleNo === articleNo) || null;
 
   const oldBalance = Number(currentCustomer?.remainingBalance || 0);
-  const qtyNum = Math.max(1, parseInt(quantity, 10) || 1);
+  const qtyNum = Math.max(0, parseInt(quantity, 10) || 0);
   const priceNum = Math.max(0, Number(unitPrice) || 0);
   const totalReturnAmount = qtyNum * priceNum;
   const newBalance = oldBalance - totalReturnAmount;
@@ -235,7 +224,7 @@ export const RecordMaalWapsiModal = () => {
                     required
                     value={quantity}
                     onChange={e => setQuantity(e.target.value)}
-                    placeholder="1"
+                    placeholder="e.g. 1"
                     className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900 outline-hidden transition-all"
                   />
                   <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
@@ -310,7 +299,7 @@ export const RecordMaalWapsiModal = () => {
                   type="text"
                   value={returnSlipNo}
                   onChange={e => setReturnSlipNo(e.target.value)}
-                  placeholder="e.g. SR-1042"
+                  placeholder="Optional (auto if blank)"
                   className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900 outline-hidden transition-all"
                 />
               </div>

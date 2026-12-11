@@ -16,8 +16,10 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
   const [consignee, setConsignee] = useState('');
   const [agency, setAgency] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
+  const [openingType, setOpeningType] = useState('PAYABLE'); // 'PAYABLE' | 'RECEIVABLE'
   const [initialBillNo, setInitialBillNo] = useState('');
   const [initialBillAmount, setInitialBillAmount] = useState('');
+  const [initialBillType, setInitialBillType] = useState('PAYABLE'); // 'PAYABLE' | 'RECEIVABLE'
   const [initialBillDate, setInitialBillDate] = useState(getTodayDate);
   const [initialContainerNo, setInitialContainerNo] = useState('');
   const [notes, setNotes] = useState('');
@@ -36,6 +38,7 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
       setConsignee(editingAgent.consignee || '');
       setAgency(editingAgent.agency || '');
       setOpeningBalance(editingAgent.openingBalance ? String(editingAgent.openingBalance) : '');
+      setOpeningType(editingAgent.openingType === 'RECEIVABLE' ? 'RECEIVABLE' : 'PAYABLE');
       setNotes(editingAgent.notes || '');
     } else {
       setName('');
@@ -45,8 +48,10 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
       setConsignee('');
       setAgency('');
       setOpeningBalance('');
+      setOpeningType('PAYABLE');
       setInitialBillNo('');
       setInitialBillAmount('');
+      setInitialBillType('PAYABLE');
       setInitialBillDate(getTodayDate());
       setInitialContainerNo('');
       setNotes('');
@@ -93,6 +98,7 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
             consignee: consignee.trim(),
             agency: agency.trim(),
             openingBalance: parsedOpening,
+            openingType,
             notes: notes.trim()
           })
         : await addClearingAgent({
@@ -103,8 +109,10 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
             consignee: consignee.trim(),
             agency: agency.trim(),
             openingBalance: parsedOpening,
+            openingType,
             initialBillNo: initialBillNo.trim(),
             initialBillAmount: parsedBillAmt,
+            initialBillType,
             initialBillDate: initialBillDate || getTodayDate(),
             initialContainerNo: initialContainerNo.trim(),
             notes: notes.trim()
@@ -133,7 +141,11 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
     }
   };
 
-  const totalInitialKhata = (Number(openingBalance) || 0) + (isEditMode ? 0 : (Number(initialBillAmount) || 0));
+  const parsedOpen = Number(openingBalance) || 0;
+  const signedOpen = openingType === 'RECEIVABLE' ? -parsedOpen : parsedOpen;
+  const parsedBill = Number(initialBillAmount) || 0;
+  const signedBill = initialBillType === 'RECEIVABLE' ? -parsedBill : parsedBill;
+  const totalInitialKhata = signedOpen + (isEditMode ? 0 : signedBill);
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
@@ -206,8 +218,8 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
               </div>
             </div>
 
-            {/* Row 2: Port, Party, Consignee */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Row 2: Port, Party, Consignee, Clearing Agency */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   DryPort / Port
@@ -236,7 +248,7 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Consignee / Agency <span className="text-slate-400 font-normal">(Optional)</span>
+                  Consignee <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
                 <input
                   type="text"
@@ -244,30 +256,6 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
                   onChange={(e) => setConsignee(e.target.value)}
                   placeholder="e.g. GUL TRADER"
                   className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium text-slate-900 dark:text-white focus:border-blue-500 outline-hidden transition-all"
-                />
-              </div>
-            </div>
-
-            {/* Row 3: Opening Balance & Agency */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Opening Balance (Sabqa Baqaya)
-                  </label>
-                  {Number(openingBalance) > 0 && (
-                    <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 font-mono">
-                      {formatLakhCrore(openingBalance)}
-                    </span>
-                  )}
-                </div>
-                <input
-                  type="number"
-                  min="0"
-                  value={openingBalance}
-                  onChange={(e) => setOpeningBalance(e.target.value)}
-                  placeholder="0"
-                  className="w-full px-3.5 py-2.5 bg-slate-50/70 hover:bg-slate-50 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:border-blue-500 outline-hidden transition-all"
                 />
               </div>
 
@@ -285,19 +273,110 @@ export const AddClearingAgentModal = ({ isOpen, onClose, editingAgent = null }) 
               </div>
             </div>
 
+            {/* Row 3: Opening Balance & Clear Balance Type Selector */}
+            <div className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/80">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Opening Balance (PKR) <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={openingBalance}
+                    onChange={(e) => setOpeningBalance(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-[42px] px-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:border-slate-400 dark:focus:border-slate-500 outline-hidden transition-all"
+                  />
+                  {parsedOpen > 0 && (
+                    <span className={`text-[11px] font-semibold mt-1.5 block ${openingType === 'RECEIVABLE' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {formatLakhCrore(parsedOpen)} • {openingType === 'RECEIVABLE' ? 'Receivable (Lena Hai)' : 'Payable (Dena Hai)'}
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Opening Khata Type
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 p-1 h-[42px] rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpeningType('PAYABLE');
+                        if (!isEditMode) setInitialBillType('PAYABLE');
+                      }}
+                      className={`px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        openingType === 'PAYABLE'
+                          ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${openingType === 'PAYABLE' ? 'bg-rose-500' : 'bg-slate-400/60'}`} />
+                      <span>Payable (Dena)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpeningType('RECEIVABLE');
+                        if (!isEditMode) setInitialBillType('RECEIVABLE');
+                      }}
+                      className={`px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        openingType === 'RECEIVABLE'
+                          ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${openingType === 'RECEIVABLE' ? 'bg-emerald-500' : 'bg-slate-400/60'}`} />
+                      <span>Receivable (Lena)</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                    {openingType === 'RECEIVABLE'
+                      ? 'Agent se pichla baqaya / advance lena hai.'
+                      : 'Agent ko pichla baqaya / kharcha dena hai.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             {/* Row 4: Optional Initial Clearance Bill (Create mode only) */}
             {!isEditMode && (
               <div className="p-4 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <FileText className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span className="text-xs font-bold text-slate-900 dark:text-white">
                       Initial Clearance Bill <span className="text-slate-400 font-normal">(Optional)</span>
                     </span>
+                    <div className="inline-flex rounded-lg bg-slate-200/70 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setInitialBillType('PAYABLE')}
+                        className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                          initialBillType === 'PAYABLE'
+                            ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Payable (Dena)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInitialBillType('RECEIVABLE')}
+                        className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                          initialBillType === 'RECEIVABLE'
+                            ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Receivable (Lena)
+                      </button>
+                    </div>
                   </div>
-                  {totalInitialKhata > 0 && (
-                    <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300">
-                      Total Initial Khata: Rs. {totalInitialKhata.toLocaleString()}
+                  {totalInitialKhata !== 0 && (
+                    <span className={`text-[11px] font-mono font-bold ${totalInitialKhata < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      Initial Balance: Rs. {Math.abs(totalInitialKhata).toLocaleString()} ({totalInitialKhata < 0 ? 'Receivable - Lena' : 'Payable - Dena'})
                     </span>
                   )}
                 </div>

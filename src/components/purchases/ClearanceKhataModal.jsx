@@ -109,6 +109,9 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
     : (agentBills.length > 0 ? agentBills : (Array.isArray(activeItem.bills) ? activeItem.bills : (activeItem.id && !activeItem.isAgentKhata ? [activeItem] : [])));
 
   const openingBalance = isFullAgentScope ? (Number(matchedAgent?.openingBalance ?? activeItem.openingBalance) || 0) : 0;
+  const openingType = isFullAgentScope && String(matchedAgent?.openingType ?? activeItem.openingType ?? 'PAYABLE').toUpperCase() === 'RECEIVABLE'
+    ? 'RECEIVABLE'
+    : 'PAYABLE';
 
   // Build unified chronological running ledger
   const transactions = [];
@@ -116,16 +119,20 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
   if (openingBalance > 0) {
     const createdStr = matchedAgent?.createdAt ? String(matchedAgent.createdAt).split('T')[0] : 'Opening';
     const rawOpeningTs = matchedAgent?.createdAt ? new Date(matchedAgent.createdAt).getTime() - 1000 : 1;
+    const isOpenReceivable = openingType === 'RECEIVABLE';
     transactions.push({
       id: `opening-${matchedAgent?.id || agentName}`,
       type: 'OPENING',
+      openingType,
       date: createdStr,
       rawDate: rawOpeningTs > 0 ? rawOpeningTs : 1,
       ref: 'Opening',
       container: '',
-      description: 'Sabqa Baqaya / Opening Balance (Previous Due)',
-      debit: openingBalance,
-      credit: 0
+      description: isOpenReceivable
+        ? 'Sabqa Lena / Opening Receivable Balance'
+        : 'Sabqa Dena / Opening Payable Balance',
+      debit: isOpenReceivable ? 0 : openingBalance,
+      credit: isOpenReceivable ? openingBalance : 0
     });
   }
 
@@ -135,12 +142,14 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
     const bGrand = Number(b.grandTotal) || 0;
     const bDate = b.billDate || (b.createdAt ? b.createdAt.split('T')[0] : '2026-11-10');
     const rawBDate = new Date(bDate || 0).getTime();
+    const isRecvBill = String(b.billType || 'PAYABLE').toUpperCase() === 'RECEIVABLE';
 
-    // 1. Bill Debit Entry (Charges added to account)
+    // 1. Bill Entry (PAYABLE bill -> Debit / Payable +; RECEIVABLE bill -> Credit / Lena -)
     transactions.push({
       id: `bill-${b.id}`,
       clearanceId: b.id,
       type: 'BILL',
+      billType: isRecvBill ? 'RECEIVABLE' : 'PAYABLE',
       date: bDate,
       rawDate: rawBDate,
       ref: `Bill #${b.invoiceNo}`,
@@ -148,31 +157,36 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
       containerSize: b.containerSize || '',
       gdNo: b.gdNo,
       blNo: b.blNumber,
-      description: `Container Clearance & Duty Charges (${b.containerNumber || 'Consignment'}${b.containerSize ? ` ${b.containerSize}` : ''}${b.port ? ` • ${b.port}` : ''})`,
-      debit: bGrand,
-      credit: 0,
+      description: `${isRecvBill ? 'Receivable Clearance Bill' : 'Container Clearance & Duty Charges'} (${b.containerNumber || 'Consignment'}${b.containerSize ? ` ${b.containerSize}` : ''}${b.port ? ` • ${b.port}` : ''})`,
+      debit: isRecvBill ? 0 : bGrand,
+      credit: isRecvBill ? bGrand : 0,
       originalBill: b
     });
 
-    // 2. Associated Payment Credit Entries
+    // 2. Associated Payment Entries (PAID reduces Payable / RECEIVED reduces Receivable)
     if (Array.isArray(b.payments)) {
       b.payments.forEach(p => {
         seenPaymentIds.add(p.id);
         const pDate = p.date || (p.createdAt ? p.createdAt.split('T')[0] : bDate);
         const rawPDate = new Date(pDate || 0).getTime();
+        const pType = String(p.paymentType || 'PAID').toUpperCase() === 'RECEIVED' ? 'RECEIVED' : 'PAID';
+        const amt = Number(p.amount) || 0;
         transactions.push({
           id: `payment-${p.id}`,
           clearanceId: b.id,
           type: 'PAYMENT',
+          paymentType: pType,
           date: pDate,
-          rawDate: rawPDate + 1, // Ensure payment appears after bill on same day
+          rawDate: rawPDate + 1,
           ref: p.refNo || `REC-${p.id}`,
           container: b.containerNumber || '',
           billInvoiceNo: b.invoiceNo,
-          description: p.notes || `Installment Payment (${p.paymentMethod || 'Bank Transfer'}) - Bill #${b.invoiceNo}`,
+          description: p.notes || (pType === 'RECEIVED'
+            ? `Payment Received (${p.paymentMethod || 'Bank Transfer'}) - Bill #${b.invoiceNo}`
+            : `Payment Paid (${p.paymentMethod || 'Bank Transfer'}) - Bill #${b.invoiceNo}`),
           paymentMethod: p.paymentMethod || 'Bank Transfer',
-          debit: 0,
-          credit: Number(p.amount) || 0,
+          debit: pType === 'RECEIVED' ? amt : 0,
+          credit: pType === 'PAID' ? amt : 0,
           originalPayment: p,
           originalBill: b
         });
@@ -180,7 +194,7 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
     }
   });
 
-  // Include direct Khata payments (e.g. Opening Balance Adaigi where clearanceId is null)
+  // Include direct Khata payments (clearanceId is null)
   if (isFullAgentScope && Array.isArray(matchedAgent?.allPayments || activeItem.allPayments)) {
     const allAgentPays = matchedAgent?.allPayments || activeItem.allPayments || [];
     allAgentPays.forEach(p => {
@@ -188,18 +202,23 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
       seenPaymentIds.add(p.id);
       const pDate = p.date || (p.createdAt ? String(p.createdAt).split('T')[0] : new Date().toISOString().split('T')[0]);
       const rawPDate = new Date(pDate || 0).getTime();
+      const pType = String(p.paymentType || 'PAID').toUpperCase() === 'RECEIVED' ? 'RECEIVED' : 'PAID';
+      const amt = Number(p.amount) || 0;
       transactions.push({
         id: `payment-${p.id}`,
         clearanceId: p.clearanceId || null,
         type: 'PAYMENT',
+        paymentType: pType,
         date: pDate,
         rawDate: rawPDate + 1,
         ref: p.refNo || `REC-${p.id}`,
         container: '',
-        description: p.notes || `Direct Khata Payment (${p.paymentMethod || 'Bank Transfer'})`,
+        description: p.notes || (pType === 'RECEIVED'
+          ? `Payment Received (${p.paymentMethod || 'Bank Transfer'})`
+          : `Payment Paid (${p.paymentMethod || 'Bank Transfer'})`),
         paymentMethod: p.paymentMethod || 'Bank Transfer',
-        debit: 0,
-        credit: Number(p.amount) || 0,
+        debit: pType === 'RECEIVED' ? amt : 0,
+        credit: pType === 'PAID' ? amt : 0,
         originalPayment: p
       });
     });
@@ -208,7 +227,7 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
   // Sort chronological: oldest first to calculate accurate running balance
   transactions.sort((a, b) => a.rawDate - b.rawDate);
 
-  // Compute running balance
+  // Compute signed running balance (> 0 Payable, < 0 Receivable)
   let running = 0;
   const ledgerWithBalance = transactions.map((t, idx) => {
     running = running + t.debit - t.credit;
@@ -221,14 +240,27 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
 
   // Financial KPIs
   const totalBillsCharge = targetBills.reduce((s, b) => s + (Number(b.grandTotal) || 0), 0);
-  const totalBilled = openingBalance + totalBillsCharge;
+  const payableBillsCharge = targetBills
+    .filter(b => String(b.billType || 'PAYABLE').toUpperCase() !== 'RECEIVABLE')
+    .reduce((s, b) => s + (Number(b.grandTotal) || 0), 0);
+  const receivableBillsCharge = targetBills
+    .filter(b => String(b.billType || 'PAYABLE').toUpperCase() === 'RECEIVABLE')
+    .reduce((s, b) => s + (Number(b.grandTotal) || 0), 0);
+  const totalBilled = (openingType === 'PAYABLE' ? openingBalance : 0) + payableBillsCharge;
   const totalPaid = transactions
-    .filter(t => t.type === 'PAYMENT')
+    .filter(t => t.type === 'PAYMENT' && t.paymentType !== 'RECEIVED')
     .reduce((s, t) => s + (Number(t.credit) || 0), 0);
-  const totalRemaining = totalBilled - totalPaid;
+  const totalReceived = transactions
+    .filter(t => t.type === 'PAYMENT' && t.paymentType === 'RECEIVED')
+    .reduce((s, t) => s + (Number(t.debit) || 0), 0);
+  const signedOpening = openingType === 'RECEIVABLE' ? -openingBalance : openingBalance;
+  const totalRemaining = signedOpening + payableBillsCharge - receivableBillsCharge + totalReceived - totalPaid;
+  const totalLedgerDebit = ledgerWithBalance.reduce((s, t) => s + (Number(t.debit) || 0), 0);
+  const totalLedgerCredit = ledgerWithBalance.reduce((s, t) => s + (Number(t.credit) || 0), 0);
 
-  const isCleared = totalRemaining <= 0 && totalBilled > 0;
-  const isPartial = totalPaid > 0 && totalRemaining > 0;
+  const isCleared = totalRemaining === 0 && (totalBillsCharge > 0 || openingBalance > 0 || totalPaid > 0 || totalReceived > 0);
+  const isReceivableKhata = totalRemaining < 0;
+  const isPartial = totalRemaining > 0 && totalPaid > 0;
 
   // Filter ledger for UI table display
   const filteredLedger = ledgerWithBalance.filter(entry => {
@@ -382,20 +414,25 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight print:text-sm print:text-slate-900">
                     Clearing Khata & Account Ledger
                   </h2>
-                  {isCleared ? (
+                  {isReceivableKhata ? (
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 print:bg-emerald-50 print:text-emerald-800 print:border-emerald-300">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      Cleared
+                      Receivable (Lena)
+                    </span>
+                  ) : isCleared ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 print:bg-slate-100 print:text-slate-800 print:border-slate-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                      Settled
                     </span>
                   ) : isPartial ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 print:bg-amber-50 print:text-amber-800 print:border-amber-300">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      Partial Due
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 print:bg-rose-50 print:text-rose-800 print:border-rose-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                      Payable (Partial)
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 print:bg-rose-50 print:text-rose-800 print:border-rose-300">
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                      Unpaid
+                      Payable (Dena)
                     </span>
                   )}
                 </div>
@@ -443,6 +480,7 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
                   transactions: filteredLedger,
                   totalBilled,
                   totalPaid,
+                  totalReceived,
                   totalRemaining,
                   isCleared,
                   isPartial
@@ -522,37 +560,52 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print:grid-cols-3 print:gap-2.5">
               <div className="p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 print:bg-slate-50 print:border-slate-300 print:p-2.5 print:rounded-lg">
                 <span className="text-[10px] font-bold text-slate-400 print:text-slate-600 uppercase tracking-wider block">
-                  Total Billed (Charges)
+                  Total Charges / Bills
                 </span>
                 <div className="text-xl font-mono font-extrabold text-slate-900 dark:text-white print:text-slate-950 mt-1 print:mt-0.5 print:text-base">
                   Rs. {Math.round(totalBilled).toLocaleString()}
                 </div>
                 <span className="text-[11px] print:text-[9.5px] text-slate-400 print:text-slate-500 mt-0.5 block">
-                  {targetBills.length} Consignment{targetBills.length === 1 ? '' : 's'} duty & port charges
+                  {targetBills.length} Bill{targetBills.length === 1 ? '' : 's'}
+                  {receivableBillsCharge > 0 ? ` • Lena Bills: Rs. ${Math.round(receivableBillsCharge).toLocaleString()}` : ''}
+                  {openingBalance > 0 ? ` • Opening (${openingType === 'RECEIVABLE' ? 'Lena' : 'Dena'}): Rs. ${Math.round(openingBalance).toLocaleString()}` : ''}
                 </span>
               </div>
 
               <div className="p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 print:bg-slate-50 print:border-slate-300 print:p-2.5 print:rounded-lg">
-                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 print:text-emerald-700 uppercase tracking-wider block">
-                  Total Paid (Adaigi)
+                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 print:text-slate-700 uppercase tracking-wider block">
+                  Paid Out / Received
                 </span>
-                <div className="text-xl font-mono font-extrabold text-emerald-600 dark:text-emerald-400 print:text-emerald-700 mt-1 print:mt-0.5 print:text-base">
+                <div className="text-xl font-mono font-extrabold text-slate-900 dark:text-white print:text-slate-950 mt-1 print:mt-0.5 print:text-base">
                   Rs. {Math.round(totalPaid).toLocaleString()}
                 </div>
-                <span className="text-[11px] print:text-[9.5px] text-slate-400 print:text-slate-500 mt-0.5 block">
-                  {transactions.filter(t => t.type === 'PAYMENT').length} installment payments recorded
+                <span className="text-[11px] print:text-[9.5px] text-slate-500 print:text-slate-600 mt-0.5 block">
+                  Paid: Rs. {Math.round(totalPaid).toLocaleString()}
+                  {totalReceived > 0 ? ` • Received: Rs. ${Math.round(totalReceived).toLocaleString()}` : ''}
                 </span>
               </div>
 
               <div className="p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 print:bg-slate-50 print:border-slate-300 print:p-2.5 print:rounded-lg">
-                <span className={`text-[10px] font-bold uppercase tracking-wider block ${totalRemaining > 0 ? 'text-rose-600 dark:text-rose-400 print:text-rose-700' : 'text-slate-400 print:text-slate-600'}`}>
-                  Remaining Balance Due (Baqaya)
+                <span className={`text-[10px] font-bold uppercase tracking-wider block ${
+                  totalRemaining > 0
+                    ? 'text-rose-600 dark:text-rose-400 print:text-rose-700'
+                    : totalRemaining < 0
+                    ? 'text-emerald-600 dark:text-emerald-400 print:text-emerald-700'
+                    : 'text-slate-400 print:text-slate-600'
+                }`}>
+                  {totalRemaining > 0 ? 'Payable Balance (Dena Hai)' : totalRemaining < 0 ? 'Receivable Balance (Lena Hai)' : 'Net Balance'}
                 </span>
-                <div className={`text-xl font-mono font-extrabold mt-1 print:mt-0.5 print:text-base ${totalRemaining > 0 ? 'text-rose-600 dark:text-rose-400 print:text-rose-700' : 'text-slate-400 print:text-slate-600'}`}>
-                  Rs. {Math.round(totalRemaining).toLocaleString()}
+                <div className={`text-xl font-mono font-extrabold mt-1 print:mt-0.5 print:text-base ${
+                  totalRemaining > 0
+                    ? 'text-rose-600 dark:text-rose-400 print:text-rose-700'
+                    : totalRemaining < 0
+                    ? 'text-emerald-600 dark:text-emerald-400 print:text-emerald-700'
+                    : 'text-slate-500 print:text-slate-600'
+                }`}>
+                  Rs. {Math.round(Math.abs(totalRemaining)).toLocaleString()}
                 </div>
                 <span className="text-[11px] print:text-[9.5px] text-slate-400 print:text-slate-500 mt-0.5 block">
-                  {totalRemaining > 0 ? 'Net balance payable to clearing agent' : 'Fully settled (Khata cleared)'}
+                  {totalRemaining > 0 ? 'Humne agent ko dena hai' : totalRemaining < 0 ? 'Humne party/agent se lena hai' : 'Account settled'}
                 </span>
               </div>
             </div>
@@ -618,9 +671,9 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
                       <th className="py-2.5 px-3 text-center print:py-1.5 print:px-1.5">Type</th>
                       <th className="py-2.5 px-3 print:py-1.5 print:px-2">Ref / Bill #</th>
                       <th className="py-2.5 px-3 print:py-1.5 print:px-2">Particulars & Description</th>
-                      <th className="py-2.5 px-3 text-right print:py-1.5 print:px-2">Billed (Debit +)</th>
-                      <th className="py-2.5 px-3 text-right print:py-1.5 print:px-2">Paid (Credit -)</th>
-                      <th className="py-2.5 px-3 text-right print:py-1.5 print:px-2">Balance Due (=)</th>
+                      <th className="py-2.5 px-3 text-right print:py-1.5 print:px-2">Payable (+)</th>
+                      <th className="py-2.5 px-3 text-right print:py-1.5 print:px-2">Paid / Adv (-)</th>
+                      <th className="py-2.5 px-3 text-right print:py-1.5 print:px-2">Balance</th>
                       <th className="py-2.5 px-3 text-center print:hidden">Action</th>
                     </tr>
                   </thead>
@@ -656,18 +709,31 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
                             {/* Type */}
                             <td className="py-2.5 px-3 text-center whitespace-nowrap print:py-1.5 print:px-1.5">
                               {row.type === 'OPENING' ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-900/60 print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px]">
-                                  Opening
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px] ${
+                                  row.openingType === 'RECEIVABLE'
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-900/60'
+                                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}>
+                                  {row.openingType === 'RECEIVABLE' ? 'Open (Lena)' : 'Open (Dena)'}
                                 </span>
                               ) : isBill ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200/80 dark:border-blue-900/60 print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px]">
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px] ${
+                                  row.billType === 'RECEIVABLE'
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-900/60'
+                                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}>
                                   <Receipt className="w-3 h-3 print:hidden" />
-                                  Bill
+                                  {row.billType === 'RECEIVABLE' ? 'Bill (Lena)' : 'Bill'}
                                 </span>
-                              ) : (
+                              ) : row.paymentType === 'RECEIVED' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/60 print:bg-emerald-50 print:text-emerald-800 print:border-emerald-300 print:text-[9px]">
                                   <ArrowDownLeft className="w-3 h-3 print:hidden" />
-                                  Paid
+                                  Received
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 print:bg-slate-100 print:text-slate-800 print:border-slate-300 print:text-[9px]">
+                                  <ArrowUpRight className="w-3 h-3 print:hidden" />
+                                  Paid Out
                                 </span>
                               )}
                             </td>
@@ -706,11 +772,16 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
                               {row.credit > 0 ? `- Rs. ${Math.round(row.credit).toLocaleString()}` : '—'}
                             </td>
 
-                            {/* Running Balance Due (=) */}
+                            {/* Running Balance (=) */}
                             <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-extrabold text-xs print:py-1.5 print:px-2 print:text-[10.5px]">
-                              <span className={row.runningBalance > 0 ? 'text-rose-600 dark:text-rose-400 print:text-rose-700' : 'text-emerald-600 dark:text-emerald-400 print:text-emerald-700'}>
-                                Rs. {Math.round(row.runningBalance).toLocaleString()}
+                              <span className={row.runningBalance > 0 ? 'text-rose-600 dark:text-rose-400 print:text-rose-700' : row.runningBalance < 0 ? 'text-emerald-600 dark:text-emerald-400 print:text-emerald-700' : 'text-slate-500 print:text-slate-700'}>
+                                Rs. {Math.round(Math.abs(row.runningBalance)).toLocaleString()}
                               </span>
+                              {row.runningBalance !== 0 && (
+                                <span className="ml-1 text-[9px] font-sans font-bold opacity-75">
+                                  {row.runningBalance > 0 ? 'Pay' : 'Recv'}
+                                </span>
+                              )}
                             </td>
 
                             {/* Actions (3 Dots Dropdown Trigger) - Hidden in print */}
@@ -755,13 +826,15 @@ export const ClearanceKhataModal = ({ clearance, isOpen, onClose }) => {
                           Net Khata Balance Total:
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-slate-900 dark:text-white print:text-slate-950 print:py-2 print:px-2">
-                          Rs. {Math.round(totalBilled).toLocaleString()}
+                          Rs. {Math.round(totalLedgerDebit).toLocaleString()}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400 print:text-emerald-700 print:py-2 print:px-2">
-                          - Rs. {Math.round(totalPaid).toLocaleString()}
+                        <td className="py-3 px-3 text-right font-mono text-slate-700 dark:text-slate-200 print:text-slate-800 print:py-2 print:px-2">
+                          Rs. {Math.round(totalLedgerCredit).toLocaleString()}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono text-sm text-rose-600 dark:text-rose-400 print:text-rose-700 print:text-xs print:py-2 print:px-2">
-                          Rs. {Math.round(totalRemaining).toLocaleString()}
+                        <td className={`py-3 px-3 text-right font-mono text-sm print:text-xs print:py-2 print:px-2 ${
+                          totalRemaining > 0 ? 'text-rose-600 dark:text-rose-400 print:text-rose-700' : totalRemaining < 0 ? 'text-emerald-600 dark:text-emerald-400 print:text-emerald-700' : 'text-slate-500'
+                        }`}>
+                          Rs. {Math.round(Math.abs(totalRemaining)).toLocaleString()} {totalRemaining > 0 ? '(Dena)' : totalRemaining < 0 ? '(Lena)' : ''}
                         </td>
                         <td className="print:hidden"></td>
                       </tr>
@@ -1023,6 +1096,7 @@ const EditClearancePaymentModal = ({ isOpen, paymentData, onClose, onSuccess }) 
   const clearanceId = paymentData?.clearanceId;
 
   const [amount, setAmount] = useState(payment ? Number(payment.amount) || '' : '');
+  const [paymentType, setPaymentType] = useState(payment?.paymentType === 'RECEIVED' ? 'RECEIVED' : 'PAID');
   const [date, setDate] = useState(payment?.date || new Date().toISOString().split('T')[0]);
   const [paymentMethod, setPaymentMethod] = useState(payment?.paymentMethod || 'Bank Transfer / Wire');
   const [refNo, setRefNo] = useState(payment?.refNo || '');
@@ -1046,6 +1120,7 @@ const EditClearancePaymentModal = ({ isOpen, paymentData, onClose, onSuccess }) 
       setIsSubmitting(true);
       const res = await updateClearancePayment(payment.id, clearanceId, {
         amount: payNum,
+        paymentType,
         date,
         paymentMethod,
         refNo: refNo.trim() || null,
@@ -1101,6 +1176,38 @@ const EditClearancePaymentModal = ({ isOpen, paymentData, onClose, onSuccess }) 
               <span>{errorMsg}</span>
             </div>
           )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Payment Direction
+            </label>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setPaymentType('PAID')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  paymentType === 'PAID'
+                    ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${paymentType === 'PAID' ? 'bg-rose-500' : 'bg-slate-400/60'}`} />
+                <span>Payment Paid (Diya)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentType('RECEIVED')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  paymentType === 'RECEIVED'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${paymentType === 'RECEIVED' ? 'bg-emerald-500' : 'bg-slate-400/60'}`} />
+                <span>Payment Received (Mila)</span>
+              </button>
+            </div>
+          </div>
 
           {/* Amount */}
           <div>

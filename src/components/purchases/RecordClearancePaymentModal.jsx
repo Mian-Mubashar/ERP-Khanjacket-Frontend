@@ -19,6 +19,7 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
 
   // targetValue format: 'BILL::<clearanceId>' | 'AGENT::<agentId>'
   const [targetValue, setTargetValue] = useState('');
+  const [paymentType, setPaymentType] = useState('PAID'); // 'PAID' (Humne Diya) | 'RECEIVED' (Humein Mila)
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [paymentMethod, setPaymentMethod] = useState('Bank Transfer / Wire');
@@ -30,13 +31,20 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg('');
+    setPaymentType('PAID');
     if (clearance?.id) {
       setTargetValue(`BILL::${clearance.id}`);
     } else if (agent?.id && !String(agent.id).startsWith('agent-')) {
       setTargetValue(`AGENT::${agent.id}`);
+      if (Number(agent.netBalance ?? agent.totalRemaining ?? 0) < 0) {
+        setPaymentType('RECEIVED');
+      }
     } else if (clearingAgents.length > 0) {
-      const withDue = clearingAgents.find(a => Number(a.totalRemaining || 0) > 0) || clearingAgents[0];
-      setTargetValue(`AGENT::${withDue.id}`);
+      const withBalance = clearingAgents.find(a => Number(a.netBalance ?? a.totalRemaining ?? 0) !== 0) || clearingAgents[0];
+      setTargetValue(`AGENT::${withBalance.id}`);
+      if (Number(withBalance.netBalance ?? withBalance.totalRemaining ?? 0) < 0) {
+        setPaymentType('RECEIVED');
+      }
     } else if (clearances.length > 0) {
       const withDue = clearances.find(c => {
         const grand = Number(c.grandTotal || 0);
@@ -81,13 +89,26 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
   const paidAmount = isAgentTarget
     ? (Number(currentAgent?.totalPaid) || 0)
     : (Number(currentClearance?.paidAmount) || 0);
-  const currentRemaining = Math.max(0, grandTotal - paidAmount);
+  const currentNetBalance = isAgentTarget
+    ? Number(currentAgent?.netBalance ?? currentAgent?.totalRemaining ?? 0)
+    : Number(currentClearance?.remainingAmount !== undefined ? currentClearance.remainingAmount : (grandTotal - paidAmount));
+
   const displayAgentName = isAgentTarget
     ? (currentAgent?.agentName || currentAgent?.name || 'Agent')
     : (currentClearance?.clearingAgent || 'Agent');
 
   const payNum = Math.max(0, Number(amount) || 0);
-  const projectedRemaining = Math.max(0, currentRemaining - payNum);
+  // PAID moves balance towards negative (reduces Payable / increases Receivable)
+  // RECEIVED moves balance towards positive (reduces Receivable / increases Payable)
+  const projectedBalance = paymentType === 'RECEIVED'
+    ? currentNetBalance + payNum
+    : currentNetBalance - payNum;
+
+  const formatSignedStatus = (bal) => {
+    if (bal > 0) return `Rs. ${Math.round(bal).toLocaleString()} Payable (Dena)`;
+    if (bal < 0) return `Rs. ${Math.round(Math.abs(bal)).toLocaleString()} Receivable (Lena)`;
+    return 'Rs. 0 (Settled)';
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -102,6 +123,7 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
       setIsSubmitting(true);
       const payload = {
         amount: payNum,
+        paymentType,
         date,
         paymentMethod,
         refNo: refNo.trim() || null,
@@ -113,7 +135,9 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
         : await recordClearancePayment(currentClearance.id, payload);
 
       if (res?.success) {
-        showToast(`Paid Rs. ${payNum.toLocaleString()} to ${displayAgentName} recorded successfully!`, 'success');
+        const msgVerb = paymentType === 'RECEIVED' ? 'Received Rs.' : 'Paid Rs.';
+        const msgPrep = paymentType === 'RECEIVED' ? 'from' : 'to';
+        showToast(`${msgVerb} ${payNum.toLocaleString()} ${msgPrep} ${displayAgentName} saved!`, 'success');
         if (onSuccess) onSuccess(res.agent || res.clearance);
         onClose();
         setAmount('');
@@ -166,6 +190,44 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
             </div>
           )}
 
+          {/* Clean 2-Way Payment Direction Switcher */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase mb-1.5">
+              Payment Direction
+            </label>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setPaymentType('PAID')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  paymentType === 'PAID'
+                    ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${paymentType === 'PAID' ? 'bg-rose-500' : 'bg-slate-400/60'}`} />
+                <span>Payment Paid (Diya)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentType('RECEIVED')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  paymentType === 'RECEIVED'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${paymentType === 'RECEIVED' ? 'bg-emerald-500' : 'bg-slate-400/60'}`} />
+                <span>Payment Received (Mila)</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+              {paymentType === 'RECEIVED'
+                ? 'Agent se wapas li gai ya advance wasooli record karein.'
+                : 'Agent ko ada ki gai payment / kharcha record karein.'}
+            </p>
+          </div>
+
           {/* Select Clearing Agent Khata or Specific Bill */}
           {!clearance && (clearingAgents.length > 0 || clearances.length > 0) && (
             <div>
@@ -178,15 +240,19 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
                   setTargetValue(e.target.value);
                   setAmount('');
                 }}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white outline-hidden focus:border-emerald-500 cursor-pointer"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white outline-hidden focus:border-slate-400 cursor-pointer"
               >
                 {clearingAgents.length > 0 && (
-                  <optgroup label="Clearing Agent Khatas (General / Opening Balance)">
-                    {clearingAgents.map(ag => (
-                      <option key={`AGENT::${ag.id}`} value={`AGENT::${ag.id}`}>
-                        {ag.agentName || ag.name} — Full Khata (Due: Rs. {Math.round(Number(ag.totalRemaining) || 0).toLocaleString()})
-                      </option>
-                    ))}
+                  <optgroup label="Clearing Agent Khatas">
+                    {clearingAgents.map(ag => {
+                      const net = Number(ag.netBalance ?? ag.totalRemaining ?? 0);
+                      const tag = net > 0 ? `Payable: Rs. ${Math.round(net).toLocaleString()}` : net < 0 ? `Receivable: Rs. ${Math.round(Math.abs(net)).toLocaleString()}` : 'Settled';
+                      return (
+                        <option key={`AGENT::${ag.id}`} value={`AGENT::${ag.id}`}>
+                          {ag.agentName || ag.name} — {tag}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                 )}
                 {clearances.length > 0 && (
@@ -194,10 +260,10 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
                     {clearances.map(c => {
                       const grand = Number(c.grandTotal || 0);
                       const paid = Number(c.paidAmount || 0);
-                      const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
+                      const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : (grand - paid));
                       return (
                         <option key={`BILL::${c.id}`} value={`BILL::${c.id}`}>
-                          {c.clearingAgent} — Bill #{c.invoiceNo} (Due: Rs. {Math.round(rem).toLocaleString()})
+                          {c.clearingAgent} — Bill #{c.invoiceNo} ({rem < 0 ? `Adv Rs. ${Math.round(Math.abs(rem)).toLocaleString()}` : `Due Rs. ${Math.round(rem).toLocaleString()}`})
                         </option>
                       );
                     })}
@@ -210,21 +276,25 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
           {/* Consignment Snapshot Banner */}
           <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/80 text-center">
             <div>
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">Total Bill</span>
+              <span className="text-[10px] text-slate-400 uppercase font-semibold block">Total Billed</span>
               <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
                 Rs. {Math.round(grandTotal).toLocaleString()}
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">Already Paid</span>
-              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-xs">
+              <span className="text-[10px] text-slate-400 uppercase font-semibold block">Paid Out</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-200 text-xs">
                 Rs. {Math.round(paidAmount).toLocaleString()}
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">Remaining Balance</span>
-              <span className="font-mono font-bold text-rose-600 dark:text-rose-400 text-xs">
-                Rs. {Math.round(currentRemaining).toLocaleString()}
+              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                {currentNetBalance < 0 ? 'Receivable (Lena)' : currentNetBalance > 0 ? 'Payable (Dena)' : 'Balance'}
+              </span>
+              <span className={`font-mono font-bold text-xs ${
+                currentNetBalance > 0 ? 'text-rose-600 dark:text-rose-400' : currentNetBalance < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'
+              }`}>
+                Rs. {Math.round(Math.abs(currentNetBalance)).toLocaleString()}
               </span>
             </div>
           </div>
@@ -233,7 +303,7 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase mb-1">
-                Payment Amount (PKR) <span className="text-rose-500">*</span>
+                {paymentType === 'RECEIVED' ? 'Amount Received (PKR)' : 'Amount Paid (PKR)'} <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
                 <input
@@ -242,19 +312,21 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
                   step="any"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  placeholder="e.g. 500000"
+                  placeholder="e.g. 50000"
                   required
                   autoFocus
-                  className="w-full pl-3 pr-16 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold text-sm text-emerald-600 dark:text-emerald-400 outline-hidden focus:border-emerald-500"
+                  className="w-full pl-3 pr-20 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold text-sm text-slate-900 dark:text-white outline-hidden focus:border-slate-500"
                 />
-                <button
-                  type="button"
-                  onClick={() => setAmount(currentRemaining.toString())}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 cursor-pointer"
-                  title="Pay full remaining balance"
-                >
-                  Full Due
-                </button>
+                {Math.abs(currentNetBalance) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAmount(Math.abs(currentNetBalance).toString())}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 cursor-pointer"
+                    title="Settle exact balance"
+                  >
+                    Full Settle
+                  </button>
+                )}
               </div>
             </div>
 
@@ -319,21 +391,25 @@ export const RecordClearancePaymentModal = ({ clearance, agent = null, isOpen, o
             />
           </div>
 
-          {/* Live Remaining Balance Calculation Preview */}
-          <div className="p-3 bg-blue-50/70 dark:bg-blue-950/30 rounded-xl border border-blue-200 dark:border-blue-900/60 flex items-center justify-between">
+          {/* Live Balance Preview */}
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
             <div>
-              <span className="text-[10px] text-blue-700 dark:text-blue-300 uppercase font-bold block">
-                Projected Remaining Balance
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold block">
+                New Balance After Entry
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                After deducting Rs. {Math.round(payNum).toLocaleString()}
+                {paymentType === 'RECEIVED' ? 'Adding received Rs.' : 'Deducting paid Rs.'} {Math.round(payNum).toLocaleString()}
               </span>
             </div>
             <div className="text-right">
-              <span className={`text-sm font-mono font-black ${
-                projectedRemaining === 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-700 dark:text-blue-300'
+              <span className={`text-sm font-mono font-extrabold ${
+                projectedBalance > 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : projectedBalance < 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-700 dark:text-slate-200'
               }`}>
-                {projectedRemaining === 0 ? 'Rs. 0 (Fully Cleared)' : `Rs. ${Math.round(projectedRemaining).toLocaleString()}`}
+                {formatSignedStatus(projectedBalance)}
               </span>
             </div>
           </div>

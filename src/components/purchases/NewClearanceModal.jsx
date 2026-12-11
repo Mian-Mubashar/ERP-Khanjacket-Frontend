@@ -36,6 +36,7 @@ export const NewClearanceModal = ({ isOpen, onClose, editingClearance = null }) 
 
   const getDefaultForm = (item) => ({
     invoiceNo: item?.invoiceNo || '',
+    billType: item?.billType === 'RECEIVABLE' ? 'RECEIVABLE' : 'PAYABLE',
     clearingAgent: item?.clearingAgent || 'BARCA TRADERS',
     consignee: item?.consignee || 'GUL TRADER',
     party: item?.party || 'TOOR HAJI',
@@ -107,8 +108,9 @@ export const NewClearanceModal = ({ isOpen, onClose, editingClearance = null }) 
   );
 
   const grandTotal = customDuty + portExpenses;
-  const paidAmount = Number(form.paidAmount) || 0;
-  const balanceDue = Math.max(0, grandTotal - paidAmount);
+  const paidAmount = Math.max(0, Number(form.paidAmount) || 0);
+  const isReceivableBill = form.billType === 'RECEIVABLE';
+  const signedBalance = isReceivableBill ? paidAmount - grandTotal : grandTotal - paidAmount;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -224,6 +226,46 @@ export const NewClearanceModal = ({ isOpen, onClose, editingClearance = null }) 
               <span>{errorMsg}</span>
             </div>
           )}
+
+          {/* Bill Type Switcher: Payable (Dena) vs Receivable (Lena) */}
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Bill Khata Type
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {isReceivableBill
+                  ? 'Receivable (Lena): Hum ne pay kiya — party / agent se wapas lena hai.'
+                  : 'Payable (Dena): Clearing agent / port ka bill jo hum ne ada karna hai.'}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0 min-w-[260px]">
+              <button
+                type="button"
+                onClick={() => handleChange('billType', 'PAYABLE')}
+                className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  !isReceivableBill
+                    ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${!isReceivableBill ? 'bg-rose-500' : 'bg-slate-400/60'}`} />
+                <span>Payable (Dena)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChange('billType', 'RECEIVABLE')}
+                className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  isReceivableBill
+                    ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${isReceivableBill ? 'bg-emerald-500' : 'bg-slate-400/60'}`} />
+                <span>Receivable (Lena)</span>
+              </button>
+            </div>
+          </div>
 
           {/* 1. Header Information (Consignee, Party, Container #, GD #, BL #) */}
           <div className="space-y-3">
@@ -699,22 +741,24 @@ export const NewClearanceModal = ({ isOpen, onClose, editingClearance = null }) 
 
               <div className="space-y-2 pt-2 border-t border-amber-200/60 dark:border-amber-900/40">
                 <div className="flex items-center justify-between gap-3">
-                  <label className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                    Paid to Agent (PKR):
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    {isReceivableBill ? 'Received Back (PKR):' : 'Paid to Agent (PKR):'}
                   </label>
                   <input
                     type="number"
                     min="0"
                     value={form.paidAmount}
                     onChange={e => handleChange('paidAmount', e.target.value)}
-                    className="w-36 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-xl text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 text-right outline-hidden"
+                    className="w-36 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white text-right outline-hidden"
                   />
                 </div>
 
                 <div className="flex justify-between items-center text-xs">
-                  <span className="font-semibold text-rose-600 dark:text-rose-400">Remaining Balance:</span>
-                  <span className="font-mono font-bold text-rose-600 dark:text-rose-400 text-sm">
-                    Rs. {balanceDue.toLocaleString()}
+                  <span className={`font-semibold ${signedBalance < 0 ? 'text-emerald-600 dark:text-emerald-400' : signedBalance > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                    {signedBalance < 0 ? 'Net Receivable (Lena):' : signedBalance > 0 ? 'Net Payable (Dena):' : 'Net Balance:'}
+                  </span>
+                  <span className={`font-mono font-bold text-sm ${signedBalance < 0 ? 'text-emerald-600 dark:text-emerald-400' : signedBalance > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                    Rs. {Math.abs(signedBalance).toLocaleString()}
                   </span>
                 </div>
               </div>

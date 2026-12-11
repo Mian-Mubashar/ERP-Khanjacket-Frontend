@@ -299,7 +299,8 @@ export const PurchasesList = ({ defaultTab }) => {
     const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
 
     if (clearanceFilter === 'DUE') return rem > 0;
-    if (clearanceFilter === 'PAID') return rem <= 0 && grand > 0;
+    if (clearanceFilter === 'RECEIVABLE') return rem < 0;
+    if (clearanceFilter === 'PAID') return rem === 0 && (grand > 0 || paid > 0);
     return true;
   });
 
@@ -321,11 +322,17 @@ export const PurchasesList = ({ defaultTab }) => {
         agency: ag.agency || '',
         port: ag.port || 'AKDP / DryPort',
         openingBalance: Number(ag.openingBalance) || 0,
+        openingType: ag.openingType === 'RECEIVABLE' ? 'RECEIVABLE' : 'PAYABLE',
         bills: Array.isArray(ag.bills) ? ag.bills : [],
         allPayments: Array.isArray(ag.allPayments) ? ag.allPayments : [],
         totalGrand: Number(ag.totalGrand) || 0,
         totalPaid: Number(ag.totalPaid) || 0,
-        totalRemaining: Number(ag.totalRemaining) || 0,
+        totalReceived: Number(ag.totalReceived) || 0,
+        totalRemaining: Number(ag.netBalance ?? ag.totalRemaining) || 0,
+        netBalance: Number(ag.netBalance ?? ag.totalRemaining) || 0,
+        payableAmount: Number(ag.payableAmount) || 0,
+        receivableAmount: Number(ag.receivableAmount) || 0,
+        balanceDirection: ag.balanceDirection || 'SETTLED',
         status: ag.status || 'UNPAID'
       }));
     }
@@ -355,9 +362,10 @@ export const PurchasesList = ({ defaultTab }) => {
       ag.bills.push(c);
       const grand = Number(c.grandTotal || 0);
       const paid = Number(c.paidAmount || 0);
-      const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
-      ag.totalGrand += grand;
-      ag.totalPaid += paid;
+      const isRecvBill = String(c.billType || 'PAYABLE').toUpperCase() === 'RECEIVABLE';
+      const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : (isRecvBill ? paid - grand : grand - paid));
+      ag.totalGrand += isRecvBill ? 0 : grand;
+      ag.totalPaid += isRecvBill ? 0 : paid;
       ag.totalRemaining += rem;
 
       if (Array.isArray(c.payments)) {
@@ -383,18 +391,21 @@ export const PurchasesList = ({ defaultTab }) => {
     });
   }, [clearingAgents, clearances]);
 
-  const totalClearanceGrand = agentKhatas.length > 0
-    ? agentKhatas.reduce((s, a) => s + (Number(a.totalGrand) || 0), 0)
-    : clearances.reduce((s, c) => s + (Number(c.grandTotal) || 0), 0);
+  const totalClearancePayable = agentKhatas.length > 0
+    ? agentKhatas.reduce((s, a) => s + (Number(a.netBalance ?? a.totalRemaining ?? 0) > 0 ? Number(a.netBalance ?? a.totalRemaining ?? 0) : 0), 0)
+    : clearances.reduce((s, c) => {
+        const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : (Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
+        return s + (rem > 0 ? rem : 0);
+      }, 0);
+  const totalClearanceReceivable = agentKhatas.length > 0
+    ? agentKhatas.reduce((s, a) => s + (Number(a.netBalance ?? a.totalRemaining ?? 0) < 0 ? Math.abs(Number(a.netBalance ?? a.totalRemaining ?? 0)) : 0), 0)
+    : clearances.reduce((s, c) => {
+        const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : (Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
+        return s + (rem < 0 ? Math.abs(rem) : 0);
+      }, 0);
   const totalClearancePaid = agentKhatas.length > 0
     ? agentKhatas.reduce((s, a) => s + (Number(a.totalPaid) || 0), 0)
     : clearances.reduce((s, c) => s + (Number(c.paidAmount) || 0), 0);
-  const totalClearanceRemaining = agentKhatas.length > 0
-    ? agentKhatas.reduce((s, a) => s + (Number(a.totalRemaining) || 0), 0)
-    : clearances.reduce((s, c) => {
-        const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
-        return s + rem;
-      }, 0);
 
   const filteredAgents = useMemo(() => {
     return agentKhatas.filter(ag => {
@@ -408,25 +419,34 @@ export const PurchasesList = ({ defaultTab }) => {
       );
       if (!match) return false;
 
-      if (agentFilter === 'DUE') return ag.totalRemaining > 0;
-      if (agentFilter === 'PAID') return ag.totalRemaining <= 0 && ag.totalGrand > 0;
+      const net = Number(ag.netBalance ?? ag.totalRemaining ?? 0);
+      if (agentFilter === 'DUE') return net > 0;
+      if (agentFilter === 'RECEIVABLE') return net < 0;
+      if (agentFilter === 'PAID') return net === 0 && (Number(ag.totalGrand || 0) > 0 || Number(ag.totalPaid || 0) > 0 || Number(ag.totalReceived || 0) > 0);
       return true;
     });
   }, [agentKhatas, agentSearch, agentFilter]);
 
   const totalAgentsCount = agentKhatas.length;
-  const dueAgentsCount = agentKhatas.filter(a => a.totalRemaining > 0).length;
-  const paidAgentsCount = agentKhatas.filter(a => a.totalRemaining <= 0 && a.totalGrand > 0).length;
+  const dueAgentsCount = agentKhatas.filter(a => Number(a.netBalance ?? a.totalRemaining ?? 0) > 0).length;
+  const receivableAgentsCount = agentKhatas.filter(a => Number(a.netBalance ?? a.totalRemaining ?? 0) < 0).length;
+  const paidAgentsCount = agentKhatas.filter(a => Number(a.netBalance ?? a.totalRemaining ?? 0) === 0 && (Number(a.totalGrand || 0) > 0 || Number(a.totalPaid || 0) > 0 || Number(a.totalReceived || 0) > 0)).length;
 
   const dueClearancesCount = clearances.filter(c => {
     const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
     return rem > 0;
   }).length;
 
+  const receivableClearancesCount = clearances.filter(c => {
+    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, Number(c.grandTotal || 0) - Number(c.paidAmount || 0)));
+    return rem < 0;
+  }).length;
+
   const paidClearancesCount = clearances.filter(c => {
     const grand = Number(c.grandTotal || 0);
-    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - Number(c.paidAmount || 0)));
-    return rem <= 0 && grand > 0;
+    const paid = Number(c.paidAmount || 0);
+    const rem = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
+    return rem === 0 && (grand > 0 || paid > 0);
   }).length;
 
   // Live calculation for edit form
@@ -736,42 +756,69 @@ export const PurchasesList = ({ defaultTab }) => {
   ) : (
     /* ----------------- CLEARANCES TAB CONTENT (DUTY BILLS) ----------------- */
     <>
-      {/* KPI Cards for Clearances */}
+      {/* KPI Cards for Clearances (Minimal, Crisp 2-Way Accounting — Click to Filter Khatas) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
+        <button
+          type="button"
+          onClick={() => {
+            setClearanceSubTab && setClearanceSubTab('AGENTS');
+            setAgentFilter('DUE');
+            setAgentPage(1);
+          }}
+          className="text-left bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-800 shadow-2xs overflow-hidden transition-all cursor-pointer"
+          title="View Payable (Dena) Clearing Agents"
+        >
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs mb-1">
-            <span className="font-bold uppercase tracking-wider">Total Clearance Bills</span>
-            <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+            <span className="font-bold uppercase tracking-wider">Payable (Dena Hai)</span>
+            <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded-full shrink-0">Dena ({dueAgentsCount})</span>
+          </div>
+          <div className="text-xs text-slate-400 mb-2 font-medium">Net balance payable to agents</div>
+          <div className="text-xl font-bold font-mono text-rose-600 dark:text-rose-400 tracking-tight truncate">
+            Rs. {Math.round(totalClearancePayable).toLocaleString()}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setClearanceSubTab && setClearanceSubTab('AGENTS');
+            setAgentFilter('RECEIVABLE');
+            setAgentPage(1);
+          }}
+          className="text-left bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800 shadow-2xs overflow-hidden transition-all cursor-pointer"
+          title="View Receivable (Lena) Clearing Agents"
+        >
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs mb-1">
+            <span className="font-bold uppercase tracking-wider">Receivable (Lena Hai)</span>
+            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full shrink-0">Lena ({receivableAgentsCount})</span>
+          </div>
+          <div className="text-xs text-slate-400 mb-2 font-medium">Advances & amounts to collect back</div>
+          <div className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tracking-tight truncate">
+            Rs. {Math.round(totalClearanceReceivable).toLocaleString()}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setClearanceSubTab && setClearanceSubTab('AGENTS');
+            setAgentFilter('ALL');
+            setAgentPage(1);
+          }}
+          className="text-left bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-2xs overflow-hidden transition-all cursor-pointer"
+          title="View All Clearing Agents"
+        >
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs mb-1">
+            <span className="font-bold uppercase tracking-wider">Total Paid Out</span>
+            <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
               <Anchor className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xs text-slate-400 mb-2 font-medium">Customs Duty + Port & Agency ({clearances.length} Bills)</div>
+          <div className="text-xs text-slate-400 mb-2 font-medium">{clearances.length} Duty Bills • {agentKhatas.length} Khatas</div>
           <div className="text-xl font-bold font-mono text-slate-900 dark:text-white tracking-tight truncate">
-            Rs. {Math.round(totalClearanceGrand).toLocaleString()}
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs mb-1">
-            <span className="font-bold uppercase tracking-wider">Paid to Agents</span>
-            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 rounded-full shrink-0">Paid</span>
-          </div>
-          <div className="text-xs text-slate-400 mb-2 font-medium">Recorded payment installments</div>
-          <div className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tracking-tight truncate">
             Rs. {Math.round(totalClearancePaid).toLocaleString()}
           </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs mb-1">
-            <span className="font-bold uppercase tracking-wider">Outstanding Balance Due</span>
-            <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950 px-2 py-0.5 rounded-full shrink-0">Payable</span>
-          </div>
-          <div className="text-xs text-slate-400 mb-2 font-medium">Clearing agent balance payable</div>
-          <div className="text-xl font-bold font-mono text-rose-600 dark:text-rose-400 tracking-tight truncate">
-            Rs. {Math.round(totalClearanceRemaining).toLocaleString()}
-          </div>
-        </div>
+        </button>
       </div>
 
       {/* SubTab Switcher: Duty Bills vs Clearing Agents & Khata */}
@@ -834,7 +881,7 @@ export const PurchasesList = ({ defaultTab }) => {
             </div>
 
             {/* Filter Pills */}
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
               <button
                 type="button"
                 onClick={() => { setAgentFilter('ALL'); setAgentPage(1); }}
@@ -844,7 +891,7 @@ export const PurchasesList = ({ defaultTab }) => {
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                All Agents <span className="text-[11px] font-normal opacity-70">({totalAgentsCount})</span>
+                All <span className="text-[11px] font-normal opacity-70">({totalAgentsCount})</span>
               </button>
               <button
                 type="button"
@@ -856,20 +903,33 @@ export const PurchasesList = ({ defaultTab }) => {
                 }`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                <span>Pending Due</span>
+                <span>Payable</span>
                 <span className="text-[11px] font-normal opacity-70">({dueAgentsCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAgentFilter('RECEIVABLE'); setAgentPage(1); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+                  agentFilter === 'RECEIVABLE'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span>Receivable</span>
+                <span className="text-[11px] font-normal opacity-70">({receivableAgentsCount})</span>
               </button>
               <button
                 type="button"
                 onClick={() => { setAgentFilter('PAID'); setAgentPage(1); }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                   agentFilter === 'PAID'
-                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs font-bold'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs font-bold'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span>Cleared</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                <span>Settled</span>
                 <span className="text-[11px] font-normal opacity-70">({paidAgentsCount})</span>
               </button>
             </div>
@@ -884,10 +944,10 @@ export const PurchasesList = ({ defaultTab }) => {
                     <th className="py-3 px-4">Clearing Agent</th>
                     <th className="py-3 px-4">DryPort / Port</th>
                     <th className="py-3 px-4">Consignments / Containers</th>
-                    <th className="py-3 px-4 text-right">Total Landed Bill</th>
-                    <th className="py-3 px-4 text-right">Paid to Agent</th>
-                    <th className="py-3 px-4 text-right">Balance Due</th>
-                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Total Charges</th>
+                    <th className="py-3 px-4 text-right">Paid Out</th>
+                    <th className="py-3 px-4 text-right">Net Balance</th>
+                    <th className="py-3 px-4 text-center">Account Status</th>
                     <th className="py-3 px-4 text-center">Actions</th>
                   </tr>
                 </thead>
@@ -938,44 +998,64 @@ export const PurchasesList = ({ defaultTab }) => {
                           </span>
                           <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate max-w-[160px]">
                             {ag.openingBalance > 0
-                              ? `Opening: Rs. ${Math.round(ag.openingBalance).toLocaleString()}`
+                              ? `Opening (${ag.openingType === 'RECEIVABLE' ? 'Lena' : 'Dena'}): Rs. ${Math.round(ag.openingBalance).toLocaleString()}`
                               : (ag.bills.map(b => b.containerNumber).filter(Boolean).slice(0, 2).join(', ') || 'DryPort')}
                           </div>
                         </td>
 
-                        {/* Total Grand */}
+                        {/* Total Charges */}
                         <td className="py-3 px-4 text-right whitespace-nowrap font-mono font-bold text-slate-900 dark:text-white">
                           Rs. {Math.round(ag.totalGrand).toLocaleString()}
                         </td>
 
-                        {/* Total Paid */}
-                        <td className="py-3 px-4 text-right whitespace-nowrap font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
-                          Rs. {Math.round(ag.totalPaid).toLocaleString()}
+                        {/* Paid Out / Received */}
+                        <td className="py-3 px-4 text-right whitespace-nowrap font-mono text-slate-700 dark:text-slate-300 font-semibold">
+                          <div>Rs. {Math.round(ag.totalPaid).toLocaleString()}</div>
+                          {Number(ag.totalReceived) > 0 && (
+                            <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">
+                              Recv: Rs. {Math.round(ag.totalReceived).toLocaleString()}
+                            </div>
+                          )}
                         </td>
 
-                        {/* Balance Due */}
+                        {/* Signed Net Balance */}
                         <td className="py-3 px-4 text-right whitespace-nowrap font-mono font-bold">
-                          <span className={ag.totalRemaining > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}>
-                            Rs. {Math.round(ag.totalRemaining).toLocaleString()}
-                          </span>
+                          <div className={
+                            ag.netBalance > 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : ag.netBalance < 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
+                          }>
+                            Rs. {Math.round(Math.abs(ag.netBalance ?? ag.totalRemaining ?? 0)).toLocaleString()}
+                          </div>
+                          <div className={`text-[10px] font-sans font-semibold mt-0.5 ${
+                            ag.netBalance > 0
+                              ? 'text-rose-500 dark:text-rose-400'
+                              : ag.netBalance < 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
+                          }`}>
+                            {ag.netBalance > 0 ? 'Payable (Dena)' : ag.netBalance < 0 ? 'Receivable (Lena)' : 'Settled'}
+                          </div>
                         </td>
 
-                        {/* Status */}
+                        {/* Account Status */}
                         <td className="py-3 px-4 text-center whitespace-nowrap">
-                          {ag.status === 'CLEARED' ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/50 dark:border-emerald-900/30">
+                          {ag.netBalance < 0 ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/40">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              Cleared
+                              Receivable (Lena)
                             </span>
-                          ) : ag.status === 'PARTIAL' ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/50 dark:border-amber-900/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                              Partial
+                          ) : ag.netBalance === 0 ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                              Settled
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200/50 dark:border-rose-900/30">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/40">
                               <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                              Due
+                              Payable (Dena)
                             </span>
                           )}
                         </td>
@@ -1068,7 +1148,7 @@ export const PurchasesList = ({ defaultTab }) => {
         </div>
 
         {/* Filter Pills - Segmented Corporate Switch */}
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
+        <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
           <button
             type="button"
             onClick={() => { setClearanceFilter('ALL'); setClearancePage(1); }}
@@ -1090,20 +1170,33 @@ export const PurchasesList = ({ defaultTab }) => {
             }`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-            <span>Pending Due</span>
+            <span>Payable (Dena)</span>
             <span className="text-[11px] font-normal opacity-70">({dueClearancesCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setClearanceFilter('RECEIVABLE'); setClearancePage(1); }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+              clearanceFilter === 'RECEIVABLE'
+                ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs font-bold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span>Receivable (Lena)</span>
+            <span className="text-[11px] font-normal opacity-70">({receivableClearancesCount})</span>
           </button>
           <button
             type="button"
             onClick={() => { setClearanceFilter('PAID'); setClearancePage(1); }}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
               clearanceFilter === 'PAID'
-                ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs font-bold'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs font-bold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>Fully Cleared</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+            <span>Cleared</span>
             <span className="text-[11px] font-normal opacity-70">({paidClearancesCount})</span>
           </button>
         </div>
@@ -1120,9 +1213,9 @@ export const PurchasesList = ({ defaultTab }) => {
                 <th className="py-3 px-4">Clearing Agent</th>
                 <th className="py-3 px-4">Container</th>
                 <th className="py-3 px-4 text-right">Total Bill</th>
-                <th className="py-3 px-4 text-right">Paid Amount</th>
-                <th className="py-3 px-4 text-right">Balance Due</th>
-                <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 text-right">Paid / Recv</th>
+                <th className="py-3 px-4 text-right">Balance (Dena / Lena)</th>
+                <th className="py-3 px-4 text-center">Type / Status</th>
                 <th className="py-3 px-4 text-center">Action</th>
               </tr>
             </thead>
@@ -1130,16 +1223,23 @@ export const PurchasesList = ({ defaultTab }) => {
               {filteredClearances.length === 0 ? (
                 <tr>
                   <td colSpan="9" className="py-8 text-center text-slate-400 font-medium">
-                    No clearance bills found. Click "+ Clearance Bill" to add one.
+                    No clearance bills found. Click "+ New Clearance Bill" to add one.
                   </td>
                 </tr>
               ) : (
                 filteredClearances.slice((clearancePage - 1) * pageSize, clearancePage * pageSize).map((c) => {
                   const grand = Number(c.grandTotal || 0);
                   const paid = Number(c.paidAmount || 0);
-                  const remaining = Number(c.remainingAmount !== undefined ? c.remainingAmount : Math.max(0, grand - paid));
-                  const isCleared = remaining <= 0 && grand > 0;
-                  const isPartial = paid > 0 && remaining > 0;
+                  const isRecvBill = String(c.billType || 'PAYABLE').toUpperCase() === 'RECEIVABLE';
+                  const remaining = Number(c.remainingAmount !== undefined ? c.remainingAmount : (isRecvBill ? paid - grand : grand - paid));
+                  const isAdvance = remaining < 0;
+                  const isCleared = remaining === 0 && (grand > 0 || paid > 0);
+                  const isPartial = (isRecvBill && remaining < 0 && paid > 0) || (!isRecvBill && paid > 0 && remaining > 0);
+                  const linkedAgent = agentKhatas.find(ag =>
+                    (c.agentId && ag.id === c.agentId) ||
+                    (ag.agentName || '').toLowerCase().trim() === (c.clearingAgent || '').toLowerCase().trim()
+                  );
+                  const linkedNet = linkedAgent ? Number(linkedAgent.netBalance ?? linkedAgent.totalRemaining ?? 0) : null;
 
                   return (
                     <tr
@@ -1165,7 +1265,7 @@ export const PurchasesList = ({ defaultTab }) => {
                       </td>
 
                       {/* Clearing Agent */}
-                      <td className="py-3 px-4 max-w-[180px]">
+                      <td className="py-3 px-4 max-w-[200px]">
                         <div className="font-semibold text-slate-900 dark:text-white text-xs truncate" title={c.clearingAgent || 'BARCA TRADERS'}>
                           {c.clearingAgent || 'BARCA TRADERS'}
                         </div>
@@ -1173,6 +1273,11 @@ export const PurchasesList = ({ defaultTab }) => {
                           Party: <span className="font-medium text-slate-700 dark:text-slate-300">{c.party || 'TOOR HAJI'}</span>
                           {c.consignee && ` • ${c.consignee}`}
                         </div>
+                        {linkedNet !== null && linkedNet !== 0 && (
+                          <div className={`text-[10px] font-semibold mt-0.5 ${linkedNet < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'}`}>
+                            Khata: {linkedNet < 0 ? `Receivable Rs. ${Math.round(Math.abs(linkedNet)).toLocaleString()}` : `Payable Rs. ${Math.round(linkedNet).toLocaleString()}`}
+                          </div>
+                        )}
                       </td>
 
                       {/* Container */}
@@ -1214,32 +1319,49 @@ export const PurchasesList = ({ defaultTab }) => {
                         )}
                       </td>
 
-                      {/* Balance Due */}
+                      {/* Balance (Payable / Receivable) */}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className={`font-mono font-bold text-xs ${remaining > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`}>
-                          Rs. {Math.round(remaining).toLocaleString()}
+                        <div className={`font-mono font-bold text-xs ${
+                          remaining > 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : isAdvance
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
+                        }`}>
+                          Rs. {Math.round(Math.abs(remaining)).toLocaleString()}
                         </div>
-                        <div className="text-[10px] text-slate-400 mt-0.5">
-                          {remaining > 0 ? 'Due' : 'Settled'}
+                        <div className={`text-[10px] font-semibold mt-0.5 ${
+                          remaining > 0
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : isAdvance
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
+                        }`}>
+                          {remaining > 0 ? 'Payable (Dena)' : isAdvance ? 'Receivable (Lena)' : 'Settled'}
                         </div>
                       </td>
 
-                      {/* Khata Status - Refined Executive Dot Badge */}
+                      {/* Khata Status - Clear 2-Way Badge */}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        {isCleared ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/50 dark:border-emerald-900/30">
+                        {isAdvance ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/40">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            Cleared
+                            {isPartial ? 'Receivable · Partial' : 'Receivable (Lena)'}
+                          </span>
+                        ) : isCleared ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                            Settled
                           </span>
                         ) : isPartial ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/50 dark:border-amber-900/30">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/40">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                            Partial
+                            Payable · Partial
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                            Unpaid
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/40">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                            Payable (Dena)
                           </span>
                         )}
                       </td>

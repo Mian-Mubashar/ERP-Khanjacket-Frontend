@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { WasooliBreakdownModal } from './WasooliBreakdownModal';
 import { ChallansBreakdownModal } from './ChallansBreakdownModal';
+import { SalesReturnBreakdownModal } from './SalesReturnBreakdownModal';
 
 export const DashboardOverview = ({ setActiveTab }) => {
   const navigate = useNavigate();
@@ -41,6 +42,7 @@ export const DashboardOverview = ({ setActiveTab }) => {
     outward = [],
     payments = [],
     customerPayments = [],
+    customerReturns = [],
     customers = [],
     cities = [],
     stuffs = [],
@@ -53,9 +55,10 @@ export const DashboardOverview = ({ setActiveTab }) => {
     setSelectedDispatchForBill
   } = useApp();
 
-  // Breakdown Modals State (Wasooli / Income and Outward Challans)
+  // Breakdown Modals State (Wasooli / Income, Outward Challans, and Sales Returns)
   const [isWasooliModalOpen, setIsWasooliModalOpen] = useState(false);
   const [isChallansModalOpen, setIsChallansModalOpen] = useState(false);
+  const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
 
   // Helper to format clean numeric values
   const formatNumber = (val) => {
@@ -67,14 +70,19 @@ export const DashboardOverview = ({ setActiveTab }) => {
   const getTodayStr = () => {
     const d = new Date();
     const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const hasLocal = outward?.some(o => o.date === local) || purchases?.some(p => p.purchaseDate === local);
+    const hasLocal = outward?.some(o => o.date === local)
+      || purchases?.some(p => p.purchaseDate === local)
+      || customerReturns?.some(r => normalizeDate(r.date) === local);
     if (hasLocal) return local;
     const utc = d.toISOString().split('T')[0];
-    const hasUtc = outward?.some(o => o.date === utc) || purchases?.some(p => p.purchaseDate === utc);
+    const hasUtc = outward?.some(o => o.date === utc)
+      || purchases?.some(p => p.purchaseDate === utc)
+      || customerReturns?.some(r => normalizeDate(r.date) === utc);
     if (hasUtc) return utc;
     const allDates = [
       ...(outward || []).map(o => o.date),
-      ...(purchases || []).map(p => p.purchaseDate)
+      ...(purchases || []).map(p => p.purchaseDate),
+      ...(customerReturns || []).map(r => normalizeDate(r.date))
     ].filter(Boolean).sort();
     return allDates[allDates.length - 1] || local;
   };
@@ -204,6 +212,31 @@ export const DashboardOverview = ({ setActiveTab }) => {
     if (selectedBranch !== 'All branches' && selectedBranch !== 'All Warehouses' && !matchBranch(cp.city)) return false;
     return true;
   });
+
+  // Sales Returns (Maal Wapsi) filtered by branch/article context (and by period for the KPI card)
+  const articleMapForReturns = useMemo(() => {
+    return new Map((articles || []).map(a => [a.articleNo, a]));
+  }, [articles]);
+
+  const contextFilteredReturns = useMemo(() => {
+    return (customerReturns || []).filter(r => {
+      if (selectedBranch !== 'All branches' && selectedBranch !== 'All Warehouses' && !matchBranch(r.city)) return false;
+      if (selectedArticleCode !== 'All Articles' && r.articleNo !== selectedArticleCode) return false;
+      if (selectedCategory !== 'All Categories' || selectedBrand !== 'All Brands') {
+        const art = articleMapForReturns.get(r.articleNo);
+        if (selectedCategory !== 'All Categories' && art?.category !== selectedCategory) return false;
+        if (selectedBrand !== 'All Brands' && art?.stuff !== selectedBrand && art?.brand !== selectedBrand) return false;
+      }
+      return true;
+    });
+  }, [customerReturns, selectedBranch, selectedCategory, selectedBrand, selectedArticleCode, articleMapForReturns]);
+
+  const filteredCustomerReturns = contextFilteredReturns.filter(r => isDateInRange(r.date));
+  const periodReturnsAmount = filteredCustomerReturns.reduce((sum, r) => sum + (Number(r.totalAmount) || 0), 0);
+  const periodReturnsQty = filteredCustomerReturns.reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
+  const uniqueReturnCustomersCount = new Set(
+    filteredCustomerReturns.map(r => r.customerId || r.customerName).filter(Boolean)
+  ).size;
 
   // 1. Inward & Purchases in Period
   let periodInwardQty = 0;
@@ -748,6 +781,35 @@ export const DashboardOverview = ({ setActiveTab }) => {
                   {periodChallansCount} Challans in {periodWholesaleCities || 1} Cities
                 </span>
               </div>
+            </div>
+          </div>
+
+          {/* Card 5: SALES RETURN (MAAL WAPSI) - Full Width Clickable Card */}
+          <div
+            onClick={() => setIsReturnsModalOpen(true)}
+            className="md:col-span-2 bg-slate-50/70 dark:bg-slate-800/50 rounded-xl p-4.5 border border-slate-200/80 dark:border-slate-800 relative overflow-hidden flex items-center justify-between group hover:border-rose-400 dark:hover:border-rose-500/60 hover:shadow-md transition-all cursor-pointer"
+            title="Click to view Sales Return list by customer (Daily / Weekly / Monthly)"
+          >
+            <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-rose-500 rounded-l-xl" />
+            <div className="flex items-center gap-3.5 pl-1">
+              <div className="w-12 h-12 rounded-full border-2 border-rose-500/30 bg-rose-50/50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <RotateCcw className="w-5 h-5 stroke-[1.8]" />
+              </div>
+              <div>
+                <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
+                  SALES RETURN (MAAL WAPSI)
+                </span>
+                <span className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5 block tracking-tight">
+                  Rs. {formatNumber(periodReturnsAmount)}
+                </span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                  {periodReturnsQty.toLocaleString()} pcs returned • {filteredCustomerReturns.length} Slips ({uniqueReturnCustomersCount} {uniqueReturnCustomersCount === 1 ? 'Customer' : 'Customers'})
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50/80 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 px-2.5 py-1.5 rounded-lg border border-rose-200/60 dark:border-rose-800/60 transition-colors shrink-0">
+              <span>View Returns</span>
+              <ChevronRight className="w-3.5 h-3.5" />
             </div>
           </div>
 
@@ -1435,6 +1497,18 @@ export const DashboardOverview = ({ setActiveTab }) => {
         challansList={filteredOutward}
         customers={customers}
         onSelectDispatchForBill={setSelectedDispatchForBill}
+        onSelectCustomerKhata={setSelectedCustomerKhata}
+      />
+
+      {/* Sales Return (Maal Wapsi) Breakdown Modal */}
+      <SalesReturnBreakdownModal
+        isOpen={isReturnsModalOpen}
+        onClose={() => setIsReturnsModalOpen(false)}
+        initialTimeframe={timeframe}
+        initialDateFrom={dateFrom}
+        initialDateTo={dateTo}
+        customerReturns={contextFilteredReturns}
+        customers={customers}
         onSelectCustomerKhata={setSelectedCustomerKhata}
       />
 
