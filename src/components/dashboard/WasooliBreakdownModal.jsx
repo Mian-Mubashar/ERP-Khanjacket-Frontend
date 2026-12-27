@@ -1,4 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import { Pagination } from '../common/Pagination';
+import { usePagination } from '../../utils/usePagination';
 import {
   X,
   Wallet,
@@ -28,12 +30,12 @@ export const WasooliBreakdownModal = ({
   customers = [],
   onSelectCustomerKhata
 }) => {
-  if (!isOpen) return null;
-
+  const PAGE_SIZE = 10;
   const [activeTab, setActiveTab] = useState('CUSTOMERS'); // 'CUSTOMERS' or 'ALL_ENTRIES'
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCity, setSelectedCity] = useState('ALL');
-  const [expandedCustId, setExpandedCustId] = useState(null);
+  const [expandedState, setExpandedState] = useState({ key: null, resetKey: '' });
+  const bodyRef = useRef(null);
 
   // Customer Map for rapid info enrichment
   const custMap = useMemo(() => {
@@ -131,8 +133,29 @@ export const WasooliBreakdownModal = ({
   const uniquePersonsCount = customerSummary.length;
   const totalReceiptsCount = filteredEntries.length;
 
+  const activeItems = activeTab === 'CUSTOMERS' ? customerSummary : filteredEntries;
+  const paginationResetKey = `${isOpen}|${activeTab}|${searchTerm}|${selectedCity}`;
+  const expandedCustId = expandedState.resetKey === paginationResetKey ? expandedState.key : null;
+  const {
+    currentPage,
+    startIndex,
+    paginatedItems,
+    setCurrentPage
+  } = usePagination(activeItems, PAGE_SIZE, paginationResetKey);
+
+  const handlePageChange = (nextPage) => {
+    setCurrentPage(nextPage);
+    setExpandedState({ key: null, resetKey: paginationResetKey });
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (!isOpen) return null;
+
   const toggleExpand = (key) => {
-    setExpandedCustId(prev => (prev === key ? null : key));
+    setExpandedState(prev => ({
+      key: prev.resetKey === paginationResetKey && prev.key === key ? null : key,
+      resetKey: paginationResetKey
+    }));
   };
 
   return (
@@ -285,7 +308,7 @@ export const WasooliBreakdownModal = ({
         </div>
 
         {/* 4. Modal Body / Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+        <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 sm:p-5">
           {filteredEntries.length === 0 ? (
             <div className="text-center py-12 text-slate-400 dark:text-slate-500">
               <Wallet className="w-10 h-10 mx-auto mb-2.5 opacity-40" />
@@ -295,7 +318,7 @@ export const WasooliBreakdownModal = ({
           ) : activeTab === 'CUSTOMERS' ? (
             /* TAB 1: Bandon Ke Hisaab Se */
             <div className="space-y-3">
-              {customerSummary.map((group, idx) => {
+              {paginatedItems.map((group, idx) => {
                 const isExpanded = expandedCustId === group.key;
 
                 return (
@@ -307,7 +330,7 @@ export const WasooliBreakdownModal = ({
                     <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-3">
                         <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center font-mono font-bold text-xs shrink-0 mt-0.5">
-                          #{idx + 1}
+                          #{startIndex + idx + 1}
                         </div>
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
@@ -436,13 +459,13 @@ export const WasooliBreakdownModal = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredEntries.map((ent, idx) => (
+                  {paginatedItems.map((ent, idx) => (
                     <tr
                       key={ent.id || idx}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="py-3 px-3.5 text-center font-mono text-slate-400 font-medium">
-                        {idx + 1}
+                        {startIndex + idx + 1}
                       </td>
                       <td className="py-3 px-3.5 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {ent.date || '—'}
@@ -503,6 +526,17 @@ export const WasooliBreakdownModal = ({
             </div>
           )}
         </div>
+
+        {/* Pagination (10 per page) */}
+        {activeItems.length > 0 && (
+          <Pagination
+            currentPage={currentPage}
+            totalItems={activeItems.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={handlePageChange}
+            itemLabel={activeTab === 'CUSTOMERS' ? 'buyers' : 'entries'}
+          />
+        )}
 
         {/* 5. Footer */}
         <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 flex items-center justify-between">

@@ -1,4 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Pagination } from '../common/Pagination';
+import { usePagination } from '../../utils/usePagination';
 import {
   X,
   RotateCcw,
@@ -45,20 +47,21 @@ export const SalesReturnBreakdownModal = ({
   customers = [],
   onSelectCustomerKhata
 }) => {
+  const PAGE_SIZE = 10;
   const [modalTimeframe, setModalTimeframe] = useState(initialTimeframe || 'ALL');
   const [dateFrom, setDateFrom] = useState(initialDateFrom || '');
   const [dateTo, setDateTo] = useState(initialDateTo || '');
   const [activeTab, setActiveTab] = useState('CUSTOMERS'); // 'CUSTOMERS' | 'ALL_ENTRIES'
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCity, setSelectedCity] = useState('ALL');
-  const [expandedCustId, setExpandedCustId] = useState(null);
+  const [expandedState, setExpandedState] = useState({ key: null, resetKey: '' });
+  const bodyRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setModalTimeframe(initialTimeframe || 'ALL');
     setDateFrom(initialDateFrom || '');
     setDateTo(initialDateTo || '');
-    setExpandedCustId(null);
   }, [isOpen, initialTimeframe, initialDateFrom, initialDateTo]);
 
   const handleTimeframeClick = (mode) => {
@@ -191,6 +194,22 @@ export const SalesReturnBreakdownModal = ({
     () => filteredEntries.reduce((sum, e) => sum + e.quantity, 0),
     [filteredEntries]
   );
+
+  const activeItems = activeTab === 'CUSTOMERS' ? customerSummary : filteredEntries;
+  const paginationResetKey = `${isOpen}|${modalTimeframe}|${dateFrom}|${dateTo}|${activeTab}|${searchTerm}|${selectedCity}`;
+  const expandedCustId = expandedState.resetKey === paginationResetKey ? expandedState.key : null;
+  const {
+    currentPage,
+    startIndex,
+    paginatedItems,
+    setCurrentPage
+  } = usePagination(activeItems, PAGE_SIZE, paginationResetKey);
+
+  const handlePageChange = (nextPage) => {
+    setCurrentPage(nextPage);
+    setExpandedState({ key: null, resetKey: paginationResetKey });
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   if (!isOpen) return null;
 
@@ -394,7 +413,7 @@ export const SalesReturnBreakdownModal = ({
         </div>
 
         {/* 4. Modal Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+        <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 sm:p-5">
           {filteredEntries.length === 0 ? (
             <div className="text-center py-12 text-slate-400 dark:text-slate-500">
               <RotateCcw className="w-10 h-10 mx-auto mb-2.5 opacity-40" />
@@ -403,7 +422,7 @@ export const SalesReturnBreakdownModal = ({
             </div>
           ) : activeTab === 'CUSTOMERS' ? (
             <div className="space-y-3">
-              {customerSummary.map((group, idx) => {
+              {paginatedItems.map((group, idx) => {
                 const isExpanded = expandedCustId === group.key;
                 return (
                   <div
@@ -413,7 +432,7 @@ export const SalesReturnBreakdownModal = ({
                     <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-3">
                         <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center font-mono font-bold text-xs shrink-0 mt-0.5">
-                          #{idx + 1}
+                          #{startIndex + idx + 1}
                         </div>
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
@@ -470,7 +489,10 @@ export const SalesReturnBreakdownModal = ({
 
                           <button
                             type="button"
-                            onClick={() => setExpandedCustId(prev => (prev === group.key ? null : group.key))}
+                            onClick={() => setExpandedState(prev => ({
+                              key: prev.resetKey === paginationResetKey && prev.key === group.key ? null : group.key,
+                              resetKey: paginationResetKey
+                            }))}
                             className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
                           >
                             <span>View Items ({group.entriesCount})</span>
@@ -551,9 +573,9 @@ export const SalesReturnBreakdownModal = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredEntries.map((ent, idx) => (
+                  {paginatedItems.map((ent, idx) => (
                     <tr key={ent.id || idx} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="py-2.5 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-400">{startIndex + idx + 1}</td>
                       <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ent.dateStr || '—'}</td>
                       <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">{ent.returnSlipNo || ent.id}</td>
                       <td className="py-2.5 px-3">
@@ -611,6 +633,17 @@ export const SalesReturnBreakdownModal = ({
             </div>
           )}
         </div>
+
+        {/* Pagination (10 per page) */}
+        {activeItems.length > 0 && (
+          <Pagination
+            currentPage={currentPage}
+            totalItems={activeItems.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={handlePageChange}
+            itemLabel={activeTab === 'CUSTOMERS' ? 'customers' : 'return slips'}
+          />
+        )}
 
         {/* 5. Footer */}
         <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 flex items-center justify-between">
