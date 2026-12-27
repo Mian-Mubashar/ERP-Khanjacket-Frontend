@@ -1,19 +1,41 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
+import { Pagination } from '../common/Pagination';
 import { X, History, Search, Clock } from 'lucide-react';
 
 export const AuditTrailModal = () => {
-  const { isAuditModalOpen, setIsAuditModalOpen, auditLogs } = useApp();
+  const { isAuditModalOpen, setIsAuditModalOpen, auditLogs, auditTotal, isAuditLoading, fetchAuditLogs } = useApp();
+  const PAGE_SIZE = 10;
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const bodyRef = useRef(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    if (!isAuditModalOpen || typeof fetchAuditLogs !== 'function') return;
+    fetchAuditLogs({ page, limit: PAGE_SIZE, search: debouncedSearch });
+  }, [isAuditModalOpen, page, debouncedSearch, fetchAuditLogs]);
 
   if (!isAuditModalOpen) return null;
 
-  const filteredLogs = auditLogs.filter(log =>
-    log.action.toLowerCase().includes(search.toLowerCase()) ||
-    log.details.toLowerCase().includes(search.toLowerCase()) ||
-    log.userName.toLowerCase().includes(search.toLowerCase()) ||
-    log.category.toLowerCase().includes(search.toLowerCase())
-  );
+  const filteredLogs = auditLogs;
+
+  const handleSearchChange = (value) => {
+    setSearch(value);
+    setPage(1);
+  };
+
+  const handlePageChange = (nextPage) => {
+    setPage(nextPage);
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
@@ -51,19 +73,27 @@ export const AuditTrailModal = () => {
               type="text"
               placeholder="Search audit trail by user, action, article or invoice..."
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={e => handleSearchChange(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-800 text-sm font-medium text-slate-900 dark:text-white rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-600 outline-hidden transition-all"
             />
           </div>
           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-            Showing {filteredLogs.length} audit logs
+            {auditTotal} total events (10/page)
           </span>
         </div>
 
         {/* Logs Table */}
-        <div className="p-6 max-h-[70vh] overflow-y-auto">
+        <div ref={bodyRef} className="p-6 max-h-[60vh] overflow-y-auto">
           <div className="space-y-3">
-            {filteredLogs.map((log) => (
+            {isAuditLoading ? (
+              <div className="py-8 text-center text-xs text-slate-400 font-medium">
+                Loading audit logs...
+              </div>
+            ) : filteredLogs.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400 font-medium">
+                No matching audit records found.
+              </div>
+            ) : filteredLogs.map((log) => (
               <div
                 key={log.id}
                 className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-2"
@@ -99,11 +129,22 @@ export const AuditTrailModal = () => {
           </div>
         </div>
 
+        {/* Pagination (10 per page) */}
+        {auditTotal > 0 && (
+          <Pagination
+            currentPage={page}
+            totalItems={auditTotal}
+            pageSize={PAGE_SIZE}
+            onPageChange={handlePageChange}
+            itemLabel="events"
+          />
+        )}
+
         {/* Footer */}
         <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800 flex justify-end">
           <button
             onClick={() => setIsAuditModalOpen(false)}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white text-xs font-bold rounded-xl transition-colors"
+            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
           >
             Close Audit Log
           </button>

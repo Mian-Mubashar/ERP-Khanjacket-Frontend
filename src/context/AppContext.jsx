@@ -170,6 +170,8 @@ export const AppProvider = ({ children }) => {
   const setSupplierPayments = setPayments;
   const [devices, setDevices] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [isAuditLoading, setIsAuditLoading] = useState(false);
   const [categories, setCategories] = useState([]);
   const [warehouseLocations, setWarehouseLocations] = useState([]);
   const [clearances, setClearances] = useState([]);
@@ -243,7 +245,6 @@ export const AppProvider = ({ children }) => {
         categoriesRes,
         locationsRes,
         devicesRes,
-        auditRes,
         customerPaymentsRes,
         supplierPaymentsRes,
         clearancesRes,
@@ -261,7 +262,6 @@ export const AppProvider = ({ children }) => {
         api.stuffs.listCategories(),
         api.locations.list(),
         api.devices.list(),
-        api.audit.list({ limit: 100 }),
         api.customers.listPayments(),
         api.suppliers.listPayments(),
         api.clearances.list(),
@@ -315,9 +315,6 @@ export const AppProvider = ({ children }) => {
       }
       if (devicesRes.status === 'fulfilled' && devicesRes.value?.data) {
         setDevices(devicesRes.value.data);
-      }
-      if (auditRes.status === 'fulfilled' && auditRes.value?.data) {
-        setAuditLogs(auditRes.value.data);
       }
       if (customerPaymentsRes.status === 'fulfilled' && customerPaymentsRes.value?.data) {
         setCustomerPayments(customerPaymentsRes.value.data);
@@ -385,11 +382,35 @@ export const AppProvider = ({ children }) => {
     api.auth.logout();
     setToken(null);
     setCurrentUser(null);
+    setAuditLogs([]);
+    setAuditTotal(0);
     localStorage.removeItem('kc_user');
     navigate('/login', { replace: true });
   };
 
-  // Add Local Audit Log for UI display
+  // Lazy-load paginated audit logs only when Security / Audit Trail is opened
+  const fetchAuditLogs = useCallback(async ({ page = 1, limit = 10, category = 'ALL', search = '' } = {}) => {
+    if (!token) return { logs: [], total: 0 };
+    setIsAuditLoading(true);
+    try {
+      const params = { page, limit };
+      if (category && category !== 'ALL') params.category = category;
+      if (search && search.trim()) params.search = search.trim();
+      const res = await api.audit.list(params);
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      const total = res?.meta?.pagination?.total ?? rows.length;
+      setAuditLogs(rows);
+      setAuditTotal(total);
+      return { logs: rows, total };
+    } catch (err) {
+      console.warn('[AppContext] Failed to fetch audit logs:', err.message);
+      return { logs: [], total: 0 };
+    } finally {
+      setIsAuditLoading(false);
+    }
+  }, [token]);
+
+  // Add Local Audit Log for UI display (bounded to keep memory light)
   const addAuditLog = (action, category, details, impact) => {
     const newLog = {
       id: `AUD-${Date.now().toString().slice(-4)}`,
@@ -408,7 +429,8 @@ export const AppProvider = ({ children }) => {
       details,
       impact
     };
-    setAuditLogs(prev => [newLog, ...prev]);
+    setAuditLogs(prev => [newLog, ...prev].slice(0, 10));
+    setAuditTotal(prev => prev + 1);
   };
 
   // ==========================================
@@ -1613,6 +1635,9 @@ export const AppProvider = ({ children }) => {
         setSupplierPayments: setPayments,
         devices,
         auditLogs,
+        auditTotal,
+        isAuditLoading,
+        fetchAuditLogs,
         categories,
         warehouseLocations,
         setWarehouseLocations,
