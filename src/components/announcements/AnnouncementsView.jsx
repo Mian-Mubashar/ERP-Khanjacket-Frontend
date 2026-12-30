@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { ExcludeCitiesSelect } from '../common/ExcludeCitiesSelect';
 import { useApp } from '../../context/AppContext';
 import {
   Bell,
@@ -80,6 +81,7 @@ export const AnnouncementsView = () => {
   // Search & City Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCity, setSelectedCity] = useState('ALL');
+  const [excludedCities, setExcludedCities] = useState([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
 
@@ -367,6 +369,67 @@ export const AnnouncementsView = () => {
     return combined.sort((a, b) => b.sortTimestamp - a.sortTimestamp);
   }, [overdueReminders, stockAlerts, wasooliList, billsList]);
 
+  // Unified sorted city options (from master cities + active records)
+  const cityOptions = useMemo(() => {
+    const map = new Map();
+    const register = (raw) => {
+      const trimmed = String(raw || '').trim();
+      if (!trimmed || trimmed === '—') return;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    };
+    (cities || []).forEach(c => register(c.name));
+    wasooliList.forEach(w => register(w.city));
+    billsList.forEach(b => register(b.city));
+    customerAlerts.forEach(c => register(c.city));
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [cities, wasooliList, billsList, customerAlerts]);
+
+  const excludedCitySet = useMemo(() => {
+    return new Set(excludedCities.map(c => String(c || '').trim().toLowerCase()).filter(Boolean));
+  }, [excludedCities]);
+
+  const matchesCityFilters = useCallback((rawCity) => {
+    const normalized = String(rawCity || '').trim().toLowerCase();
+    if (selectedCity !== 'ALL' && normalized !== selectedCity.trim().toLowerCase()) {
+      return false;
+    }
+    if (excludedCitySet.size > 0 && normalized && excludedCitySet.has(normalized)) {
+      return false;
+    }
+    return true;
+  }, [selectedCity, excludedCitySet]);
+
+  const handleSelectedCityChange = (nextCity) => {
+    setSelectedCity(nextCity);
+    if (nextCity !== 'ALL') {
+      const norm = nextCity.trim().toLowerCase();
+      setExcludedCities(prev => prev.filter(c => String(c).trim().toLowerCase() !== norm));
+    }
+    setPage(1);
+  };
+
+  const handleExcludedCitiesChange = (nextExcluded) => {
+    setExcludedCities(nextExcluded);
+    if (
+      selectedCity !== 'ALL' &&
+      nextExcluded.some(c => String(c).trim().toLowerCase() === selectedCity.trim().toLowerCase())
+    ) {
+      setSelectedCity('ALL');
+    }
+    setPage(1);
+  };
+
+  const resetAllFilters = () => {
+    setSearchTerm('');
+    setSelectedCity('ALL');
+    setExcludedCities([]);
+    setWasooliBillsSubFilter('ALL');
+    setCustomersSubFilter('ALL');
+    setStockSubFilter('ALL_LOW');
+    setPage(1);
+  };
+
   // Filtered Stock Alerts
   const filteredStockAlerts = useMemo(() => {
     return stockAlerts.filter(s => {
@@ -396,7 +459,7 @@ export const AnnouncementsView = () => {
     }
 
     return list.filter(item => {
-      if (selectedCity !== 'ALL' && item.city && item.city.toLowerCase() !== selectedCity.toLowerCase()) {
+      if (!matchesCityFilters(item.city)) {
         return false;
       }
       if (searchTerm.trim()) {
@@ -411,7 +474,7 @@ export const AnnouncementsView = () => {
       }
       return true;
     });
-  }, [wasooliList, billsList, wasooliBillsSubFilter, selectedCity, searchTerm]);
+  }, [wasooliList, billsList, wasooliBillsSubFilter, matchesCityFilters, searchTerm]);
 
   // Filtered Customers
   const filteredCustomerAlerts = useMemo(() => {
@@ -419,7 +482,7 @@ export const AnnouncementsView = () => {
       if (customersSubFilter === 'OVERDUE' && !c.isOverdue) return false;
       if (customersSubFilter === 'DUE' && !c.isDue) return false;
       if (customersSubFilter === 'SETTLED' && c.isDue) return false;
-      if (selectedCity !== 'ALL' && c.city && c.city.toLowerCase() !== selectedCity.toLowerCase()) {
+      if (!matchesCityFilters(c.city)) {
         return false;
       }
       if (searchTerm.trim()) {
@@ -433,12 +496,12 @@ export const AnnouncementsView = () => {
       }
       return true;
     });
-  }, [customerAlerts, customersSubFilter, selectedCity, searchTerm]);
+  }, [customerAlerts, customersSubFilter, matchesCityFilters, searchTerm]);
 
   // Filtered Unified Timeline
   const filteredTimeline = useMemo(() => {
     return unifiedTimeline.filter(item => {
-      if (selectedCity !== 'ALL' && item.city && item.city.toLowerCase() !== selectedCity.toLowerCase()) {
+      if (!matchesCityFilters(item.city)) {
         return false;
       }
       if (searchTerm.trim()) {
@@ -448,7 +511,7 @@ export const AnnouncementsView = () => {
       }
       return true;
     });
-  }, [unifiedTimeline, selectedCity, searchTerm]);
+  }, [unifiedTimeline, matchesCityFilters, searchTerm]);
 
   // KPI Calculations
   const totalLowStockCount = stockAlerts.length;
@@ -501,6 +564,7 @@ export const AnnouncementsView = () => {
         },
         filters: {
           selectedCity,
+          excludedCities,
           searchTerm,
           wasooliBillsSubFilter,
           stockSubFilter,
@@ -986,17 +1050,21 @@ export const AnnouncementsView = () => {
             {/* City Filter */}
             <select
               value={selectedCity}
-              onChange={e => {
-                setSelectedCity(e.target.value);
-                setPage(1);
-              }}
+              onChange={e => handleSelectedCityChange(e.target.value)}
               className="px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 focus:outline-hidden cursor-pointer"
             >
-              <option value="ALL">All Cities ({cities.length})</option>
-              {cities.map(c => (
-                <option key={c.id} value={c.name}>{c.name}</option>
+              <option value="ALL">All Cities ({cityOptions.length})</option>
+              {cityOptions.map(c => (
+                <option key={c} value={c}>{c}</option>
               ))}
             </select>
+
+            {/* Exclude Cities Multi-Select */}
+            <ExcludeCitiesSelect
+              options={cityOptions}
+              excludedCities={excludedCities}
+              onChange={handleExcludedCitiesChange}
+            />
           </div>
 
           {/* Right: Active record counter */}
@@ -1011,6 +1079,44 @@ export const AnnouncementsView = () => {
             </span>
           </div>
         </div>
+
+        {/* Active Excluded Cities Strip (Click pill to re-include city) */}
+        {excludedCities.length > 0 && (
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-rose-50/40 dark:bg-rose-950/20 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Excluded from List & PDF:</span>
+              </span>
+              {excludedCities.map((city) => (
+                <button
+                  key={city}
+                  type="button"
+                  onClick={() => handleExcludedCitiesChange(excludedCities.filter(c => c !== city))}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/70 dark:hover:bg-rose-900/50 shadow-2xs transition-colors cursor-pointer"
+                  title={`Click to add ${city} back to list & PDF`}
+                >
+                  <span>{city}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              ))}
+              {mainTab === 'STOCK' && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                  (Applies to Wasooli, Bills, Customers & Feed tabs)
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleExcludedCitiesChange([])}
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Include All Cities</span>
+            </button>
+          </div>
+        )}
 
         {/* 4. TAB CONTENT: WASOOLI & BILLS TABLE */}
         {mainTab === 'WASOOLI_BILLS' && (
@@ -1039,15 +1145,10 @@ export const AnnouncementsView = () => {
                           <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                             No Wasooli or Bill records found matching the active filters.
                           </p>
-                          {(searchTerm || selectedCity !== 'ALL' || wasooliBillsSubFilter !== 'ALL') && (
+                          {(searchTerm || selectedCity !== 'ALL' || excludedCities.length > 0 || wasooliBillsSubFilter !== 'ALL') && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setSearchTerm('');
-                                setSelectedCity('ALL');
-                                setWasooliBillsSubFilter('ALL');
-                                setPage(1);
-                              }}
+                              onClick={resetAllFilters}
                               className="mt-1 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
@@ -1426,6 +1527,16 @@ export const AnnouncementsView = () => {
                           <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                             No customer records found matching the active filter.
                           </p>
+                          {(searchTerm || selectedCity !== 'ALL' || excludedCities.length > 0 || customersSubFilter !== 'ALL') && (
+                            <button
+                              type="button"
+                              onClick={resetAllFilters}
+                              className="mt-1 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Reset Filters</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1588,7 +1699,21 @@ export const AnnouncementsView = () => {
                   {filteredTimeline.length === 0 ? (
                     <tr>
                       <td colSpan="8" className="py-16 text-center text-slate-400">
-                        <p className="text-sm font-medium">No announcements found matching the criteria.</p>
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                            No announcements found matching the criteria.
+                          </p>
+                          {(searchTerm || selectedCity !== 'ALL' || excludedCities.length > 0) && (
+                            <button
+                              type="button"
+                              onClick={resetAllFilters}
+                              className="mt-1 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Reset Filters</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ) : (

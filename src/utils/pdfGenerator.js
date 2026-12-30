@@ -3050,6 +3050,12 @@ export const downloadAnnouncementsPDF = ({
     if (filters?.selectedCity && filters.selectedCity !== 'ALL') {
       subtitle = `City: ${filters.selectedCity} | ${subtitle}`;
     }
+    if (Array.isArray(filters?.excludedCities) && filters.excludedCities.length > 0) {
+      const preview = filters.excludedCities.length <= 2
+        ? filters.excludedCities.join(', ')
+        : `${filters.excludedCities.slice(0, 2).join(', ')} +${filters.excludedCities.length - 2}`;
+      subtitle = `Excl: ${preview} | ${printDate} ${printTime}`;
+    }
 
     // Draw Brand Header (Portrait: 210mm wide)
     let currentY = drawHeader(doc, title, subtitle, docIdentifier);
@@ -3205,7 +3211,15 @@ export const downloadAnnouncementsPDF = ({
       doc.text('Active City Filter:', 110, currentY + 8);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(59, 130, 246);
-      doc.text(filters?.selectedCity || 'All Cities', 138, currentY + 8);
+      doc.text(
+        filters?.selectedCity && filters.selectedCity !== 'ALL'
+          ? filters.selectedCity
+          : Array.isArray(filters?.excludedCities) && filters.excludedCities.length > 0
+          ? `All except ${filters.excludedCities.length} excluded`
+          : 'All Cities',
+        138,
+        currentY + 8
+      );
 
       doc.setFontSize(7);
       doc.setFont('helvetica', 'normal');
