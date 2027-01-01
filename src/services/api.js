@@ -62,7 +62,12 @@ const request = async (endpoint, options = {}) => {
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-      if (response.status === 401 && !endpoint.includes('/auth/login')) {
+      if (
+        response.status === 401 &&
+        !endpoint.includes('/auth/login') &&
+        !endpoint.includes('/auth/delete-account') &&
+        !endpoint.includes('/auth/account')
+      ) {
         setAuthToken(null);
         localStorage.removeItem('kc_user');
         if (typeof window !== 'undefined') {
@@ -115,6 +120,14 @@ export const api = {
       }
       return res;
     },
+    deleteAccount: (password) => request('/auth/account', {
+      method: 'DELETE',
+      body: JSON.stringify(password ? { password } : {})
+    }),
+    deleteAccountPublic: (payload) => request('/auth/delete-account', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
     logout: () => setAuthToken(null)
   },
 

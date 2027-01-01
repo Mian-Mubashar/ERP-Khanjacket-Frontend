@@ -17,6 +17,9 @@ import { UgrahiView } from './components/ugrahi/UgrahiView';
 import { AnnouncementsView } from './components/announcements/AnnouncementsView';
 import { ProfileView } from './components/profile/ProfileView';
 import { LoginView } from './components/auth/LoginView';
+import { PrivacyPolicyPage } from './components/legal/PrivacyPolicyPage';
+import { AccountDeletionPage } from './components/legal/AccountDeletionPage';
+import { SupportPage } from './components/legal/SupportPage';
 
 // Modals
 import { ArticleDetailModal } from './components/articles/ArticleDetailModal';
@@ -191,6 +194,13 @@ const AppRoutes = () => {
 
   return (
     <Routes>
+      {/* Public App Store Connect Legal & Support Routes (Accessible Without Login) */}
+      <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+      <Route path="/privacy" element={<PrivacyPolicyPage />} />
+      <Route path="/delete-account" element={<AccountDeletionPage />} />
+      <Route path="/account-deletion" element={<AccountDeletionPage />} />
+      <Route path="/support" element={<SupportPage />} />
+
       {/* Public Login Route (Address bar explicitly shows /login) */}
       <Route
         path="/login"

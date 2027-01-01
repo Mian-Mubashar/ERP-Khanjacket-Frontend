@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
 import { 
   User, 
@@ -301,6 +302,33 @@ export const ProfileView = () => {
           </div>
 
         </form>
+      </div>
+
+      {/* 3. Privacy Policy & Account Deletion Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            Privacy &amp; Account Management
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Review our Privacy Policy or permanently delete your user account at any time.
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Link
+            to="/privacy-policy"
+            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors"
+          >
+            Privacy Policy
+          </Link>
+          <Link
+            to="/delete-account"
+            className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold flex items-center gap-1.5 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete Account</span>
+          </Link>
+        </div>
       </div>
 
     </div>

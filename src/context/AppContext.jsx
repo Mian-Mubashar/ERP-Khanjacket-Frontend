@@ -388,6 +388,20 @@ export const AppProvider = ({ children }) => {
     navigate('/login', { replace: true });
   };
 
+  const deleteAccount = async (password = null) => {
+    const res = await api.auth.deleteAccount(password);
+    if (res?.success) {
+      api.auth.logout();
+      setToken(null);
+      setCurrentUser(null);
+      setAuditLogs([]);
+      setAuditTotal(0);
+      localStorage.removeItem('kc_user');
+      return res;
+    }
+    throw new Error(res?.message || 'Failed to delete account');
+  };
+
   // Lazy-load paginated audit logs only when Security / Audit Trail is opened
   const fetchAuditLogs = useCallback(async ({ page = 1, limit = 10, category = 'ALL', search = '' } = {}) => {
     if (!token) return { logs: [], total: 0 };
@@ -1613,6 +1627,7 @@ export const AppProvider = ({ children }) => {
         isAuthLoading,
         login,
         logout,
+        deleteAccount,
         updateProfile,
         isBackendConnected,
         isDataLoading,

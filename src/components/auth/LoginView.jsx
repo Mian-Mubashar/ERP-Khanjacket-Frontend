@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
 import {
   Lock,
@@ -289,9 +289,22 @@ export const LoginView = () => {
 
         </div>
 
-        {/* Footer info */}
-        <div className="text-center text-xs text-slate-500 pt-6">
-          <p>© 2026 Khan Clothes Pakistan • Central Warehouse ERP & Inventory System</p>
+        {/* Footer info & Public App Store Legal Links */}
+        <div className="text-center text-xs text-slate-500 pt-6 space-y-2">
+          <div className="flex items-center justify-center gap-4 text-slate-400">
+            <Link to="/privacy-policy" className="hover:text-blue-400 hover:underline underline-offset-4 transition-colors">
+              Privacy Policy
+            </Link>
+            <span>•</span>
+            <Link to="/delete-account" className="hover:text-rose-400 hover:underline underline-offset-4 transition-colors">
+              Delete Account
+            </Link>
+            <span>•</span>
+            <Link to="/support" className="hover:text-blue-400 hover:underline underline-offset-4 transition-colors">
+              Support
+            </Link>
+          </div>
+          <p>© 2027 Khan Clothes Pakistan • Central Warehouse ERP & Inventory System</p>
         </div>
 
       </div>
