@@ -31,6 +31,7 @@ export const LoginView = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [inputsEditable, setInputsEditable] = useState(false);
 
   // Handle Login Submit
   const handleSubmit = async (e) => {
@@ -207,8 +208,12 @@ export const LoginView = () => {
                 </div>
                 <input
                   type="email"
+                  name="kh_login_user"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  onFocus={() => setInputsEditable(true)}
+                  onTouchStart={() => setInputsEditable(true)}
+                  readOnly={!inputsEditable}
                   placeholder="Enter email address"
                   required
                   autoComplete="off"
@@ -233,9 +238,13 @@ export const LoginView = () => {
                 </div>
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="kh_login_pass"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  onFocus={() => setInputsEditable(true)}
+                  onTouchStart={() => setInputsEditable(true)}
+                  readOnly={!inputsEditable}
+                  placeholder="Enter password"
                   required
                   autoComplete="new-password"
                   className="w-full pl-10 pr-11 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm font-semibold text-white placeholder-slate-500 focus:outline-hidden focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all font-mono"
